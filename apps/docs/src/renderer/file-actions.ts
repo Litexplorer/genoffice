@@ -66,6 +66,8 @@ import { fetchDocBytes } from './doc-bytes'
 import { parseDocxOffThread } from './parse-off-thread'
 import { hasPendingMetafiles, whenMetafilesReady } from './editor/metafile-images'
 import { perfEnd, perfPhase, perfReset, perfStart } from './perf-probe'
+import { markOpenFirstPaint, markOpenStart } from './perf-markers'
+import { armOpenLatch } from './open-latch'
 import { PHASED_APPEND } from './editor/streaming-tail-guard'
 import { docTextLength, docWeight, openTierFor } from './large-document'
 import { documentToMarkdown } from './export-markdown'
@@ -499,6 +501,8 @@ export async function loadFile(
   const generation = ++openGeneration
   // a fresh open resets the probe so its phases describe this document only
   perfReset()
+  // observation only, no-op unless the renderer URL carries ?perf
+  markOpenStart()
   const openAt = perfStart()
   try {
     const bytes = await fetchDocBytes(result.dataUrl)
@@ -557,6 +561,14 @@ export async function loadFile(
       blocksToPmSource(parsed.blocks, readSections(parsed), pmDocOptions(parsed)),
     )
     perfEnd('open:firstMount', mountAt)
+    // M5: one pagination pass per open. Armed here — after the phase-1 mount, so
+    // waitForFullContent() is this open's tail, and before the setDoc below, so
+    // the effect's first request is the first one the latch holds. The latch
+    // (open-latch.ts) waits for the streamed tail, document.fonts.ready and the
+    // font-alias IPC answer, then lets one pass through.
+    armOpenLatch()
+    // observation only (?perf): the first frame of the opened document is mounted
+    markOpenFirstPaint()
     perfEnd('open:toFirstContent', openAt)
     resetEditorHistory(ctx.editor)
     if (tier !== 'readOnly') focusDocumentStart(ctx.editor)

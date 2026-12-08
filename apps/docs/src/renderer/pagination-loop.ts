@@ -16,6 +16,18 @@ export const MAX_FOLLOW_UP_PASSES = 6
 /** the same cause may legitimately re-fire a few times as layout settles */
 const MAX_SAME_REASON = 3
 
+/**
+ * How many times a single pass may apply the split-row fills it just decided
+ * and measure + slice the flow again against them (M5b). The fills only stretch
+ * rows of a handful of table blocks, so taking that second look inside the pass
+ * costs a re-measure and a re-slice instead of a whole second pass with its own
+ * page-gap and header/footer rebuild. One round is the normal case; a second is
+ * there for a document where a stretched row moves a later break, which changes
+ * another row's fill. Anything past the bound is left to the follow-up chain,
+ * which keeps its own budget.
+ */
+export const MAX_ROW_FILL_ROUNDS = 3
+
 export type FollowUpVerdict = 'run' | 'repeat' | 'cap'
 
 export class FollowUpChain {

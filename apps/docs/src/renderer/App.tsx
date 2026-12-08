@@ -21,6 +21,7 @@ import type { Editor } from '@tiptap/core'
 import { handleDocsControl, type ControlRequest } from './control'
 import { DOMParser as PmDOMParser, type Mark as PmMark, Slice as PmSlice } from '@tiptap/pm/model'
 import { NodeSelection, TextSelection, type Command, type Transaction } from '@tiptap/pm/state'
+import type { EditorView } from '@tiptap/pm/view'
 import {
   Dropdown,
   ImageViewer,
@@ -149,6 +150,21 @@ import {
   type HfSectionState,
 } from './hf-sections'
 import { installHfFloatEdit, tagHfFloatEl } from './editor/hf-float-edit'
+import {
+  gapStripsNeeded,
+  hfBuildMode,
+  hfWindowFromDom,
+  hfWindowFromScroll,
+  hfWindowMode,
+  hfWindowNeedsAnchor,
+  noteHfCanvasOrigin,
+  noteHfPageCount,
+  noteHfScrollTop,
+  noteHfPageTops,
+  noteHfViewportHeight,
+  setHfWindow,
+} from './editor/hf-window'
+import { gapTopMode } from './editor/gap-top-mode'
 import { hfFooterLine, hfLayoutResolved, hfPhantomSpec, hfWithPhantom } from './hf-phantom'
 import { hfVariantHeightsPx, sectionHfHeights } from './hf-heights'
 import { makeGapNotesEl, measureNoteHeightDom, noteRowMetrics } from './editor/note-dom'
@@ -190,6 +206,8 @@ import {
   liveSections,
   nextLineAnchor,
   measureBlocks,
+  createMeasureCursor,
+  type MeasuredContent,
   alignJoinedParagraphs,
   docGridPitchPt,
   type LineAnchor,
@@ -199,6 +217,9 @@ import {
   pageLeadsOf,
   applyGapLedger,
   pagePaperEdges,
+  pageTurnTops,
+  gapTopsNeedDom,
+  stampGapTopsFromCuts,
   pageReaderShadow,
   type FlowCarry,
   LEAD_ROW_TOL_PX,
@@ -266,6 +287,7 @@ import {
   floatShiftsOf,
   setOversizeClips,
   setPageGaps,
+  reconcileGapHf,
   stampGapFlowTops,
   canvasZoomOf,
   rowFillsSig,
@@ -532,6 +554,15 @@ import {
 } from './file-actions'
 import { BlockIndex } from './pagination-index'
 import { isPhasedContentPending } from './phased-content'
+import {
+  bumpPassFontEpoch,
+  onOpenLatchOpened,
+  openLatchSnapshot,
+  passFontEpoch,
+  requestPass,
+  settleOpenLatch,
+} from './open-latch'
+import { beginPass, endPass, installPerfMarkers, layoutMode, notePassRefused } from './perf-markers'
 import { installPerfProbe } from './perf-probe'
 import {
   collectGapBands,
@@ -547,7 +578,7 @@ import {
   singleInlineEditIndex,
   type FastPassBlock,
 } from './editor/pagination-fast-path'
-import { FollowUpChain } from './pagination-loop'
+import { FollowUpChain, MAX_ROW_FILL_ROUNDS } from './pagination-loop'
 import { tabLayoutDiag } from './editor/decoration-extensions'
 import { layoutHealth } from './editor/layout-health'
 
@@ -563,6 +594,9 @@ const EDIT_PASS_DEBOUNCE_MAX_MS = 2000
  *  typing, so it only waits for the previous pass's DOM writes to commit */
 const FOLLOW_UP_PASS_DELAY_MS = 100
 const EXPORT_PASS_RETRY_MS = 500
+/** ?layout=sharded: ms of measurement work one slice may run before it hands
+ *  the frame back to input and paint */
+const SHARD_BUDGET_MS = 8
 const WORD_COUNT_THROTTLE_MS = 400
 /** the refresh makes two whole-document walks (text extraction + revision
  *  scan); past this duration the document is big enough that walking it
@@ -815,6 +849,80 @@ function shadowPlanDiff(
   return diffs
 }
 
+/**
+ * Where the first page's content top sits in the scroller's own scroll space:
+ * `scrollTop` minus this is the flow y a viewport edge looks at. Read at a
+ * moment the caller knows the layout is clean (M4c hands it to hf-window, which
+ * then never has to read a box again).
+ */
+function scrollOriginOf(
+  scroller: HTMLElement,
+  pm: HTMLElement,
+  /** the canvas' top margin, px at zoom 1 (canvasContentTopPx) */
+  topPx: number,
+  zoom: number,
+): number {
+  const pmTop = pm.getBoundingClientRect().top
+  const scrollerTop = scroller.getBoundingClientRect().top
+  return scroller.scrollTop + (pmTop - scrollerTop) + topPx * zoom
+}
+
+/**
+ * M4: reconcile the canvas' header/footer strips with the pages it shows.
+ * The gap widgets are never touched — every page turn keeps its box, so the
+ * page count, the page offsets and the flow stay exactly what the pass
+ * measured — only the strips inside them are built (pages entering the
+ * window) or dropped (pages leaving it). Returns whether the DOM changed.
+ *
+ * M4c: the window itself is arithmetic (hf-window.hfWindowFromScroll) — the page
+ * turns a pass computed plus the scroll box' own scrollTop/clientHeight — so a
+ * pass reads no page box to find it. The rect scan survives as the fallback:
+ * `?hfwin=dom`, the multi-page grid, and a canvas no sync has anchored yet (a
+ * pass holds the window there rather than scanning, and anchors itself once its
+ * own first reader has forced the layout anyway).
+ */
+function syncHfStrips(
+  view: EditorView,
+  pm: HTMLElement,
+  scroller: HTMLElement | null,
+  /** rescan even when the window did not move (a pass may have renumbered the
+   *  pages under a window that could not follow) */
+  force: boolean,
+  opts: {
+    /** the canvas' zoom factor: client px per flow px */
+    zoom: number
+    /** the canvas' top margin, px at zoom 1 */
+    topPx: number
+    /** pages sit side by side (Multiple Pages): the y axis alone cannot say which
+     *  sheet is on screen, so the rect scan stays */
+    grid: boolean
+    /** may read the DOM to establish the canvas origin: true where the layout is
+     *  clean anyway (a scroll sync), false in a pass */
+    anchor: boolean
+  },
+): boolean {
+  if (hfBuildMode() === 'none') return false
+  const calc = hfWindowMode() === 'calc' && scroller !== null && !opts.grid
+  if (calc && opts.anchor) {
+    // `scrollTop`, `clientHeight` and a rect all pull a style+layout update in,
+    // so only a caller whose layout is clean anyway reads them (a scroll sync);
+    // a pass reads none of them — it works from what the last sync left behind
+    noteHfScrollTop(scroller.scrollTop)
+    noteHfViewportHeight(scroller.clientHeight)
+    if (hfWindowNeedsAnchor(opts.zoom))
+      noteHfCanvasOrigin(scrollOriginOf(scroller, pm, opts.topPx, opts.zoom), opts.zoom)
+  }
+  const next = calc
+    ? hfWindowFromScroll(opts.zoom)
+    : (() => {
+        const box = (scroller ?? pm).getBoundingClientRect()
+        return hfWindowFromDom(pm, box.top, box.bottom)
+      })()
+  const moved = next ? setHfWindow(next.first, next.last) : false
+  if (!moved && !force) return false
+  return reconcileGapHf(view)
+}
+
 export function App() {
   // subscribe to language switches for re-render; strings all go through module-level t, so memoized callbacks never capture stale closures
   const { lang } = useI18n()
@@ -1052,8 +1160,15 @@ export function App() {
   const [findFocusGoTo, setFindFocusGoTo] = useState(0)
   // last pagination pass, read by the Go To tab (page / section / line targets)
   const pageLayoutRef = useRef<PageLayout | null>(null)
+  /** differing-width documents only: the strip alignment the last pass applied,
+   *  re-run when a scroll builds strips for pages that had none (M4) */
+  const hfStripAlignRef = useRef<((pm: HTMLElement) => void) | null>(null)
   /** live section list of the last pass (header obstacles of the next pass) */
   const lastSecListRef = useRef<SectionInfo[] | null>(null)
+  /** latest-wins generation of the sharded (?layout=sharded) measurement slices:
+   *  a slice waking up to a newer generation returns before it measures,
+   *  commits a layoutBatch or sets any state */
+  const passSliceGenRef = useRef(0)
   const cutsNow = useCallback(() => pageLayoutRef.current?.cuts, [])
   /** runs the debounced pagination pass now (set by the scheduler effect);
    *  `fresh` runs one even when none is pending */
@@ -3610,6 +3725,9 @@ export function App() {
   useEffect(() => {
     zoomLiveRef.current = zoom
   }, [zoom])
+  /** the canvas' top margin at zoom 1 (canvasContentTopPx, assigned where that is
+   *  computed further down): the M4c arithmetic window anchors on it */
+  const canvasTopLiveRef = useRef(0)
 
   /** Word's page-width / text-width / whole-page zoom: the zoom ratio for the current window size */
   const fitZoomFor = useCallback(
@@ -3690,6 +3808,51 @@ export function App() {
     ro.observe(el)
     return () => ro.disconnect()
   }, [doc, refitZoom, rawFitWidth])
+
+  /**
+   * M4: the header/footer strips follow the viewport. One rAF per scroll burst
+   * (a trackpad fling fires far more scroll events than there are frames), and
+   * a zoom or a pane resize re-runs the same sync — both move the pages under
+   * the window without scrolling. Only the pages entering or leaving the window
+   * touch the DOM: a page that stays in keeps its strips.
+   */
+  useEffect(() => {
+    if (!doc) return
+    const root = scrollContainerRef.current
+    if (!root) return
+    let frame = 0
+    const run = () => {
+      frame = 0
+      const pm = root.querySelector<HTMLElement>('.ProseMirror')
+      const view = editor?.view
+      if (!pm || !view) return
+      // M4c: arithmetic, one rect read at most — only to (re)anchor the canvas
+      // origin after a zoom or pane change; while scrolling the layout is clean,
+      // so that read costs nothing and this path lays nothing out
+      if (
+        syncHfStrips(view, pm, root, false, {
+          zoom: zoomLiveRef.current / 100,
+          topPx: canvasTopLiveRef.current,
+          grid: multipageActiveRef.current != null,
+          anchor: true,
+        })
+      )
+        hfStripAlignRef.current?.(pm)
+    }
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(run)
+    }
+    root.addEventListener('scroll', schedule, { passive: true, capture: true })
+    // the pane resize and the zoom re-fit it triggers both land here
+    const ro = new ResizeObserver(schedule)
+    ro.observe(root)
+    schedule()
+    return () => {
+      root.removeEventListener('scroll', schedule, true)
+      ro.disconnect()
+      if (frame) cancelAnimationFrame(frame)
+    }
+  }, [doc, editor, zoom, multipageMode])
 
   // markup column appearing/disappearing changes the canvas width without a
   // pane resize: apply the same follow/clamp rules as the ResizeObserver above
@@ -3915,6 +4078,7 @@ export function App() {
     [singleHfPx, titlePg, evenOddHf, sections],
   )
   const canvasTop = section ? canvasContentTopPx(sections, section, firstPageHeaderPx) : 0
+  canvasTopLiveRef.current = canvasTop
   // trailing paper padding belongs to the last page, which draws the default footer
   const canvasBottom = canvasSection ? effectiveBottomPx(canvasSection, singleHfPx.footerPx) : 0
 
@@ -4153,13 +4317,16 @@ export function App() {
   // per-block translates/gap compression (widths stay — line boxes must reflect column
   // wrapping). Either way DOM measurement yields 1-D coordinates matching the engine's
   // column flow (synchronous layout round-trip, no visible flicker)
+  // the state itself, answered separately: the sharded pass measures across frames, so it
+  // applies `measuring-columns` around its slices instead of around one callback
+  const measureSingleFlowState = useCallback(
+    () =>
+      viewMode === 'print' && !(colMode === 'none' && !hasVAlign && !hasVertical && !mirrorMargins),
+    [colMode, hasVAlign, hasVertical, mirrorMargins, viewMode],
+  )
   const measureSingleFlow = useCallback(
     function run<T>(pm: HTMLElement, fn: () => T): T {
-      if (
-        (colMode === 'none' && !hasVAlign && !hasVertical && !mirrorMargins) ||
-        viewMode !== 'print'
-      )
-        return fn()
+      if (!measureSingleFlowState()) return fn()
       pm.classList.add('measuring-columns')
       try {
         return fn()
@@ -4167,7 +4334,7 @@ export function App() {
         pm.classList.remove('measuring-columns')
       }
     },
-    [colMode, hasVAlign, hasVertical, mirrorMargins, viewMode],
+    [measureSingleFlowState],
   )
 
   // column-flow geometry gate: when the canvas column layout is inactive, measure as full-width single flow; the geometry must drop cols to match
@@ -4226,6 +4393,10 @@ export function App() {
     let slices: PageSlice[] = []
     let timer: number | null = null
     let rowFillSig = ''
+    /** M5b: split-row fills applied inside the pass that decided them, and why
+     *  the pass did not need a second look at them (perf/diagnostics only) */
+    let rowFillMerged = 0
+    let rowFillSkip = ''
     // passes a pass schedules for itself (widths / suppression applied late);
     // a document whose column widths never settle must not paginate forever
     const chain = new FollowUpChain()
@@ -4245,6 +4416,37 @@ export function App() {
       onUpdate(null, dirtyIndex, true)
     }
     const followUp = (why: string) => followUpAt(why, null)
+    /** Resolve the engine's split-row fills ("row `row` of the table at
+     *  `blockTop` must stand `targetPx` tall") to the `tr` elements they
+     *  stretch. Shared by the merge inside the pass and by the commit, so both
+     *  hit the same rows. */
+    const rowFillTargets = (
+      blocks: BlockBox[],
+      fills: ReadonlyArray<{ blockTop: number; row: number; targetPx: number; extraPx?: number }>,
+    ): Array<{ el: Element; targetPx: number; extraPx?: number }> => {
+      const out: Array<{ el: Element; targetPx: number; extraPx?: number }> = []
+      if (fills.length === 0) return out
+      const index = new BlockIndex(blocks)
+      for (const f of fills) {
+        const b = blocks[index.firstAtTop(f.blockTop, (bb) => !!bb.tableRows)]
+        if (!b?.el) continue
+        const trs = Array.from(b.el.querySelectorAll('tr')).filter(
+          (tr) =>
+            !tr.closest('.doc-nested-table') &&
+            !tr.classList.contains('page-gap') &&
+            !tr.classList.contains('page-repeat-header'),
+        )
+        const tr = trs[f.row]
+        if (tr)
+          out.push({
+            el: tr,
+            targetPx: f.targetPx,
+            ...(f.extraPx ? { extraPx: f.extraPx } : {}),
+          })
+      }
+      return out
+    }
+
     // anchored drawings that get their size after a pass (picture decode, late
     // group layout) re-run it from their block; the preview never prints a pass
     // whose floats were measured before the boxes existed
@@ -4382,11 +4584,20 @@ export function App() {
       !!a.floated === !!b.floated &&
       !!a.emptyPara === !!b.emptyPara &&
       (a.spaceBeforePx ?? 0) === (b.spaceBeforePx ?? 0)
+    /** the splitting a resume builds on: the previous pass's measured blocks and
+     *  slicing (a same-pass re-slice hands in its own earlier round, M5b) */
+    interface ResumeBase {
+      blocks: BlockBox[]
+      pre: PageSlice[]
+      out: SliceOutputs
+      secSig: string
+    }
     // pages above the first changed block paginate as before: slice again from
     // the page before the one holding that block (keep-with-next and widow
     // rules reach back at most one page), provided that page opens on a block top
-    const resumeFor = (
+    const resumeAt = (
       blocks: BlockBox[],
+      base: ResumeBase | null,
       secSig: string,
       dirty: number | null,
     ): PassResume | null => {
@@ -4395,13 +4606,13 @@ export function App() {
         return null
       }
       if (dirty === null) return reject('trigger')
-      if (!editor || !lastOut || lastPre.length < 2 || lastBlocks.length === 0)
+      if (!editor || !base || base.pre.length < 2 || base.blocks.length === 0)
         return reject('state')
-      if (secSig !== lastSecSig) return reject('sections')
+      if (secSig !== base.secSig) return reject('sections')
       if (viewMode === 'print' && hasVertical) return reject('layout')
-      const n = Math.min(blocks.length, lastBlocks.length)
+      const n = Math.min(blocks.length, base.blocks.length)
       let d = 0
-      while (d < n && sameBox(blocks[d], lastBlocks[d])) d++
+      while (d < n && sameBox(blocks[d], base.blocks[d])) d++
       const geomDiff = d
       const { doc: pmDoc } = editor.state
       let trBlock = -1
@@ -4415,7 +4626,7 @@ export function App() {
         d = Math.min(d, bi)
       }
       const a = blocks[geomDiff]
-      const b = lastBlocks[geomDiff]
+      const b = base.blocks[geomDiff]
       resumeDiag = {
         dirty,
         trBlock,
@@ -4439,14 +4650,14 @@ export function App() {
                   : (a[f] ?? null) !== (b[f] ?? null),
               )
             : 'length',
-        counts: [blocks.length, lastBlocks.length],
+        counts: [blocks.length, base.blocks.length],
       }
       if (d <= 0) return reject('top')
       if (d >= blocks.length) d = blocks.length - 1
-      const dirtyPage = pageOfY(lastPre, blocks[d].top)
+      const dirtyPage = pageOfY(base.pre, blocks[d].top)
       for (let p = dirtyPage - 1; p > 0; p--) {
-        if (!isResumePage(lastPre, p)) continue
-        const page = lastPre[p]
+        if (!isResumePage(base.pre, p)) continue
+        const page = base.pre[p]
         let k = -1
         for (let i = 0; i < d; i++) {
           if (Math.abs(blocks[i].top - page.start) < 0.5) {
@@ -4458,7 +4669,7 @@ export function App() {
         // line samples and row boxes of the blocks above are geometry of the
         // unchanged pages: carry them over instead of sampling the DOM again
         for (let i = 0; i < k; i++) {
-          const prev = lastBlocks[i]
+          const prev = base.blocks[i]
           if (prev.lineBoxes) blocks[i].lineBoxes = prev.lineBoxes
           if (prev.lineLeadPx !== undefined) blocks[i].lineLeadPx = prev.lineLeadPx
           if (prev.tableRows) blocks[i].tableRows = prev.tableRows
@@ -4466,10 +4677,18 @@ export function App() {
           if (prev.oversizeLineH !== undefined) blocks[i].oversizeLineH = prev.oversizeLineH
         }
         resumePage = p
-        return { prevSlices: lastPre, page: p, block: k, prevOut: lastOut }
+        return { prevSlices: base.pre, page: p, block: k, prevOut: base.out }
       }
       return reject('page')
     }
+    /** the previous pass, the splitting an edit-driven pass resumes on */
+    const lastPassBase = (): ResumeBase | null =>
+      lastOut ? { blocks: lastBlocks, pre: lastPre, out: lastOut, secSig: lastSecSig } : null
+    const resumeFor = (blocks: BlockBox[], secSig: string, dirty: number | null) =>
+      resumeAt(blocks, lastPassBase(), secSig, dirty)
+    /** set while a pass re-slices its own row fills (M5b): the pages above the
+     *  first stretched row are taken from the round that decided them */
+    let fillResumeBase: ResumeBase | null = null
     // a keystroke that leaves its paragraph the same height moves no page
     // boundary: keep the previous slicing instead of re-measuring the document
     const tryFastPass = (edited: Set<number>): boolean => {
@@ -4500,7 +4719,64 @@ export function App() {
       }
       return blocksKeepSlicing(items, slices, factor) || reject('geometry')
     }
-    const remeasure = () => {
+    /** what a pass would be called in the perf report: what scheduled it */
+    const passReasonFor = (dirty: number | null) =>
+      selfScheduled && retrigger.length > 0
+        ? `followup:${retrigger[0]}`
+        : isPhasedContentPending()
+          ? 'streaming'
+          : dirty === null
+            ? 'full'
+            : dirty === Infinity
+              ? 'layout'
+              : 'edit'
+    /**
+     * The inputs a pass reads. A request carrying the same ones asks for the
+     * page list that already exists, so the open latch (open-latch.ts) refuses
+     * it: the streamed tail settling, `document.fonts.ready`, the alias answer
+     * and a dep change that only re-measures the header/footer strips all asked
+     * for the same document (M5). Objects compare by identity (state that is
+     * re-created only when it really changed), primitives by value.
+     */
+    const passGeometry = (): readonly unknown[] => [
+      editor?.state.doc ?? null,
+      paperWidthPx(sections, sections[0]?.settings ?? section),
+      contentH,
+      viewMode,
+      readMode,
+      revisionDisplay,
+      balloonMode,
+      colMode,
+      titlePg,
+      evenOddHf,
+      mirrorMargins,
+      // the header/footer strips are re-probed after a font lands (and once the
+      // doc-scoped CSS commits): their *heights* are what a pass reads, so a
+      // re-probe that lands the same numbers is not a re-layout
+      singleHfPx.headerPx,
+      singleHfPx.footerPx,
+      sections.length > 1 ? JSON.stringify(hfHeightsOf(sections)) : '',
+      // the CSS the flow and the strips are measured against
+      docCss,
+      liveLineFactor,
+      themeFonts,
+      themeColors,
+      // the canvas is measured at zoom 1, so only crossing 100% can reflow it
+      zoomRef.current === 100,
+      section,
+      sections,
+      header,
+      footer,
+      hfVariants,
+      delSectBreaks,
+      comments,
+      commentsUi.cards,
+      commentsUi.panel,
+      pendingWatermarkImage,
+    ]
+    /** `now` runs the pass in this task even under ?layout=sharded: a caller
+     *  that reads the layout right after (layoutNow / export) cannot wait a frame */
+    const remeasure = (now = false) => {
       if (disposed) return
       // a pass during a PDF export re-slices under the print media and rebuilds
       // the preview; the export keeps its page list, so the new sheets print in
@@ -4509,6 +4785,36 @@ export function App() {
         timer = window.setTimeout(remeasure, EXPORT_PASS_RETRY_MS)
         return
       }
+      // M5: one pass per open (held until content, fonts and the alias answer
+      // are in), then one pass per geometry change — a repeat of the signature
+      // that was just paginated costs nothing. The pending edit/dirty state is
+      // left for the pass that does run. `now` (export/print/layoutNow) and a
+      // pass the algorithm scheduled for itself are never refused.
+      // the timer that called this (if any) has fired: a refused request must
+      // not leave its id behind, or the scheduler would think one is pending
+      timer = null
+      const wanted = passReasonFor(dirtyFrom)
+      const verdict = requestPass({
+        reason: wanted,
+        signature: { geometry: passGeometry(), fonts: passFontEpoch() },
+        force: now,
+        followUp: selfScheduled,
+      })
+      if (verdict.status !== 'ran') {
+        // held requests coalesce into one mark — every reason that arrives
+        // during the open paginates the same staged document — while a skipped
+        // one is worth showing each time
+        if (verdict.status === 'skipped' || openLatchSnapshot().held === 1)
+          notePassRefused(
+            `${wanted}:${verdict.why}`,
+            verdict.status,
+            editor?.state.doc.childCount ?? lastBlocks.length,
+          )
+        return
+      }
+      // this pass supersedes the slices of a sharded pass still waiting for its
+      // frame: they wake up to a newer generation and drop out unmeasured
+      passSliceGenRef.current++
       timer = null
       lastPassAt = performance.now()
       // this pass rewrites the page gaps: the bands measured from the previous
@@ -4532,12 +4838,24 @@ export function App() {
           factor = 1
         }
         let fast = false
+        /** ?layout=sharded handed the pass to a later frame; it locates itself */
+        let shardDeferred = false
         try {
           fast = Boolean(edited && edited.size > 0 && tryFastPass(edited))
           if (!fast) {
             if (!edited) fastReject = 'trigger'
             else if (edited.size === 0) fastReject = 'none'
-            remeasurePass(dirty)
+            // sharded measures in slices and lands a frame later; a zoomed
+            // canvas and a caller waiting on the result keep the one-shot pass
+            // (the swap below puts the zoom back before a deferred pass would run)
+            // read at pass time, not from the URL at import: a runtime switch
+            // (window.__docsLayout) must take the sharded path on the next pass
+            if (layoutMode() === 'sharded' && !swapZoom && !now) {
+              shardDeferred = true
+              void remeasurePassSharded(dirty).then((ran) => {
+                if (ran) locate()
+              })
+            } else remeasurePass(dirty)
           }
         } finally {
           if (swapZoom) {
@@ -4551,8 +4869,8 @@ export function App() {
           fastPasses++
           const dbg = (window as unknown as Record<string, Record<string, unknown>>).__pageDebug
           if (dbg) dbg.fastPasses = fastPasses
-        }
-        locate()
+          locate()
+        } else if (!shardDeferred) locate()
       } finally {
         lastPassMs = performance.now() - lastPassAt
         // a pass that threw between the add and the pre-setPageGaps remove
@@ -4560,25 +4878,28 @@ export function App() {
         pmEl()?.classList.remove('measuring-natural')
       }
     }
-    const remeasurePass = (dirty: number | null) => {
-      const pm = pmEl()
-      if (!pm) return
-      if (selfScheduled) chain.beginPass()
-      else chain.reset()
-      layoutHealth.beginPass(!selfScheduled)
-      selfScheduled = false
-      retrigger = []
-      const tStart = performance.now()
-      let tMeasure = 0
-      let tSlice = 0
-      let sliceIters = 0
-      let sliceSplit = ''
+    /**
+     * The DOM state a measurement reads: anchor bands and wrap obstacles synced,
+     * joined paragraphs aligned, and `measuring-natural` on. Split out of the pass
+     * so the sharded path can apply exactly the same writes before it measures in
+     * slices — the measure is defined against this state, so it has to stand
+     * across the slice frames. Answers the bits the commit phase reports.
+     */
+    const prepareMeasure = (
+      pm: HTMLElement,
+      planOfOf: () => PlanOf | undefined,
+    ): {
+      planOf: PlanOf | undefined
+      /** the plan's shadow twin and whether the obstacle sync wrote anything */
+      obstacleShadow: ReturnType<typeof newObstacleShadow>
+      obstaclesChanged: boolean
+    } => {
       // consecutive anchor-paragraph runs collapse onto their band union before
       // measurement (layout-affecting, idempotent)
       syncAnchorBands(pm, factor, (doc?.parsed.compatibilityMode ?? 0) >= 15)
       // later blocks were read before this pass's writes landed: one more
       // pass settles the chain (FollowUpChain refuses a repeating cause)
-      const planOf = blockPlans()
+      const planOf = planOfOf()
       const obstacleShadow = newObstacleShadow()
       pageReaderShadow.enabled =
         import.meta.env.DEV ||
@@ -4632,20 +4953,58 @@ export function App() {
       pm.classList.add('measuring-natural')
       // joined paragraphs align against the natural flow (gap widgets hidden)
       alignJoinedParagraphs(pm, factor, editor.view)
+      return { planOf, obstacleShadow, obstaclesChanged }
+    }
+
+    // `precomputed` carries what the sharded path (?layout=sharded) built in
+    // earlier slices: the block plans, the measure's DOM state and the measured
+    // flow itself. The old path passes nothing and does all three inline here,
+    // exactly as before
+    const remeasurePass = (
+      dirty: number | null,
+      precomputed?: {
+        planOf: PlanOf | undefined
+        setup?: ReturnType<typeof prepareMeasure>
+        measured?: MeasuredContent
+      },
+    ) => {
+      const pm = pmEl()
+      if (!pm) return
+      // observation only (?perf): name the pass by what scheduled it
+      const passReason = passReasonFor(dirty)
+      beginPass(passReason, editor?.state.doc.childCount ?? lastBlocks.length)
+      if (selfScheduled) chain.beginPass()
+      else chain.reset()
+      layoutHealth.beginPass(!selfScheduled)
+      selfScheduled = false
+      retrigger = []
+      const tStart = performance.now()
+      let tMeasure = 0
+      let tSlice = 0
+      let sliceIters = 0
+      let sliceSplit = ''
+      // the measure's DOM state (anchor bands, wrap obstacles, joined paragraphs,
+      // `measuring-natural`): a sharded pass prepared it before its slices
+      // later blocks were read before this pass's writes landed: one more
+      // pass settles the chain (FollowUpChain refuses a repeating cause)
+      const setup =
+        precomputed?.setup ??
+        prepareMeasure(pm, () => (precomputed ? precomputed.planOf : blockPlans()))
+      const { planOf, obstacleShadow, obstaclesChanged } = setup
       // a columned canvas measures + slices in the single-flow measuring state (fillLineBoxes
       // also reads the DOM for line sampling, so it must share the state); display-state DOM
       // reads like gap positioning happen outside the measuring state
-      const measured = measureSingleFlow(pm, () => {
+      // the sharded path's pre-measure built the flow before this pass's fills
+      // were in the DOM: only the first round may use it
+      let preMeasured = precomputed?.measured
+      const measureAndSlice = () => {
         const t0 = performance.now()
         const origin = pm.getBoundingClientRect().top + mTopPx * factor
-        const { blocks, totalHeight, floats, sectBreaks } = measureBlocks(
-          pm,
-          origin,
-          factor,
-          planOf,
-          true,
-          floatCarriesOf(editor.state),
-        )
+        // a sharded pass measured this flow in slices before it got here
+        const fromPre = preMeasured
+        preMeasured = undefined
+        const { blocks, totalHeight, floats, sectBreaks } =
+          fromPre ?? measureBlocks(pm, origin, factor, planOf, true, floatCarriesOf(editor.state))
         planDiff = planOf
           ? [
               ...shadowPlanDiff(planOf, blocks, blockMetaOf),
@@ -4657,7 +5016,8 @@ export function App() {
           dirty,
           lastPassChildCount,
         })
-        tMeasure = performance.now() - t0
+        // a pass that merges its own row fills measures twice: report the total
+        tMeasure += performance.now() - t0
         // rowSplits enables the per-cell row split; the canvas only needs the
         // matching row heights (the preview applies the cell shifts)
         const sliceOut: SliceOutputs = {
@@ -4686,7 +5046,10 @@ export function App() {
           blockMetaOf,
           ...(hasVertical ? { inlineExtraOf: blockInlineExtraPx } : {}),
           factor,
-          resumeFor: (bs, secSig) => resumeFor(bs, secSig, dirty) ?? undefined,
+          resumeFor: (bs, secSig) =>
+            (fillResumeBase
+              ? resumeAt(bs, fillResumeBase, secSig, Infinity)
+              : resumeFor(bs, secSig, dirty)) ?? undefined,
           out: sliceOut,
         }
         const flow = prepareFlow({ blocks, totalHeight, floats, sectBreaks }, passCtx)
@@ -4697,7 +5060,7 @@ export function App() {
         const t1 = performance.now()
         const { slices: s, cuts, resumed } = sliceFlow(flow, passCtx)
         if (resumed) resumePasses++
-        tSlice = performance.now() - t1
+        tSlice += performance.now() - t1
         lastPre = sliceOut.preParity ?? []
         lastOut = sliceOut
         lastSecSig = flow.secSig
@@ -4721,7 +5084,61 @@ export function App() {
           floatSplits: sliceOut.floatSplits ?? [],
           oversizeClips: sliceOut.oversizeClips ?? [],
         }
-      })
+      }
+      // M5b: the split-row fills this pass's slicing decides ("this row was cut
+      // by a page break and must be stretched to the fragment the slicer
+      // charged") are applied here and the flow is measured + sliced again
+      // against them, *inside* the same pass, so the single commit below
+      // publishes the page list the DOM really holds. The fill used to come
+      // back as a whole second pass (measure + slice + a full gap rebuild and
+      // header/footer window): on a 285-page document that second pass cost
+      // ~1.4s on top of the first. The fills only stretch rows of a few table
+      // blocks, so the second look is a re-measure (~40ms) and a re-slice from
+      // the first affected page (~70ms; ~210ms when no page above it can be
+      // resumed).
+      let measured = measureSingleFlow(pm, measureAndSlice)
+      const fillDoc = editor?.state.doc
+      for (let round = 0; round < MAX_ROW_FILL_ROUNDS; round++) {
+        const decided = measured.rowFills
+        const fSig = rowFillsSig(decided)
+        // nothing new to stretch: the DOM already holds these fills (the pass
+        // that applied them measured them), so no second look can differ
+        if (fSig === rowFillSig) {
+          if (round === 0) rowFillSkip = fSig === '' ? 'no-fill' : 'no-change'
+          break
+        }
+        if (!editor) {
+          rowFillSkip = 'no-editor'
+          break
+        }
+        const targets = rowFillTargets(measured.blocks, decided)
+        // a fill we cannot resolve would leave the DOM at the natural height:
+        // the commit's own apply gets the same list, so leave the chain to it
+        if (targets.length === 0 && decided.length > 0) {
+          rowFillSkip = 'unresolved'
+          break
+        }
+        setRowFills(editor.view, targets, undefined, factor)
+        rowFillSig = fSig
+        rowFillMerged++
+        // the stretched rows only move the blocks below the tables they belong
+        // to: the pages above the first of them keep their slicing, so the
+        // second look re-slices from that page instead of the document start
+        fillResumeBase = {
+          blocks: measured.blocks,
+          pre: lastPre,
+          out: lastOut ?? {},
+          secSig: lastSecSig,
+        }
+        measured = measureSingleFlow(pm, measureAndSlice)
+        fillResumeBase = null
+        // the doc cannot change inside a synchronous pass; if it somehow did,
+        // the follow-up chain (unchanged) still asks for a pass of its own
+        if (editor.state.doc !== fillDoc) {
+          rowFillSkip = 'doc-changed'
+          break
+        }
+      }
       const {
         blocks,
         secList,
@@ -5039,83 +5456,102 @@ export function App() {
             // band), so the canvas shows headers/footers on every page like Word
             const gapFooter = pageHfOf(k, 'footer')
             const gapHeader = pageHfOf(k + 1, 'header')
-            const hfEls: HTMLElement[] = []
-            if (gapStripNeeded(gapFooter, edgeFooterHf)) {
-              const box = sectionPageBox(prevSec)
-              const el = makeGapHfEl({
-                kind: 'footer',
-                value: gapFooter.value ?? { text: '' },
-                images: gapFooter.images,
-                pageNo: pageNoTextOf(k),
-                pageTotal: visiblePages,
-                sectionPages: sectionPages[k],
-                geom: {
-                  ...hfStripGeom(prevSec, legacyBands),
-                  stripLeft: gapStripLeft(prevSec, box, k),
-                  ...stripColumnW(gapFooter, 'footer'),
-                },
-              })
-              Object.assign(el.dataset, {
-                hfKind: 'footer',
-                hfSection: String(gapFooter.section),
-                hfVariant: gapFooter.variant,
-                hfPageIdx: String(k),
-                hfPage: pageNoTextOf(k),
-                hfTotal: String(visiblePages),
-                hfSectionPages: String(sectionPages[k]),
-              })
-              el.style.top = 'auto'
-              el.style.bottom = `${GAP_BAND + metrics.marginTop + box.footerDist}px`
-              sizeGapHf(el, box)
-              // the footer belongs to the page ABOVE the gap: its own section's
-              // left margin, not the next section's (alignGapHfStrips)
-              el.style.setProperty('--hf-ml', `${bodyLeftOf(prevSec, k)}px`)
-              hfEls.push(el)
+            // M4 virtualization: strips are built on demand for the pages near the
+            // viewport (hf-window + pagination-gaps.reconcileGapHf). A 285-page
+            // document paints 568 of them, and every whole-document layout a pass
+            // forces re-lays out all of them although only the pages on screen are
+            // ever seen. The gap box below — the part that carries the height — is
+            // still built for every page turn, so the page count, the page offsets
+            // and the flow are exactly what they were.
+            const stripFooter = gapStripNeeded(gapFooter, edgeFooterHf)
+            const stripHeader = gapStripNeeded(gapHeader, edgeHeaderHf)
+            const stripCount =
+              (stripFooter ? 1 : 0) + (stripHeader ? 1 : 0) + gapHeader.floats.length
+            const buildHfEls = (): HTMLElement[] => {
+              const hfEls: HTMLElement[] = []
+              if (stripFooter) {
+                const box = sectionPageBox(prevSec)
+                const el = makeGapHfEl({
+                  kind: 'footer',
+                  value: gapFooter.value ?? { text: '' },
+                  images: gapFooter.images,
+                  pageNo: pageNoTextOf(k),
+                  pageTotal: visiblePages,
+                  sectionPages: sectionPages[k],
+                  geom: {
+                    ...hfStripGeom(prevSec, legacyBands),
+                    stripLeft: gapStripLeft(prevSec, box, k),
+                    ...stripColumnW(gapFooter, 'footer'),
+                  },
+                })
+                Object.assign(el.dataset, {
+                  hfKind: 'footer',
+                  hfSection: String(gapFooter.section),
+                  hfVariant: gapFooter.variant,
+                  hfPageIdx: String(k),
+                  hfPage: pageNoTextOf(k),
+                  hfTotal: String(visiblePages),
+                  hfSectionPages: String(sectionPages[k]),
+                })
+                el.style.top = 'auto'
+                el.style.bottom = `${GAP_BAND + metrics.marginTop + box.footerDist}px`
+                sizeGapHf(el, box)
+                // the footer belongs to the page ABOVE the gap: its own section's
+                // left margin, not the next section's (alignGapHfStrips)
+                el.style.setProperty('--hf-ml', `${bodyLeftOf(prevSec, k)}px`)
+                hfEls.push(el)
+              }
+              if (stripHeader) {
+                const box = sectionPageBox(nextSec)
+                const el = makeGapHfEl({
+                  kind: 'header',
+                  value: gapHeader.value ?? { text: '' },
+                  images: gapHeader.images,
+                  pageNo: pageNoTextOf(k + 1),
+                  pageTotal: visiblePages,
+                  sectionPages: sectionPages[k + 1],
+                  geom: {
+                    ...hfStripGeom(nextSec, legacyBands),
+                    stripLeft: gapStripLeft(nextSec, box, k + 1),
+                    ...stripColumnW(gapHeader, 'header'),
+                  },
+                })
+                Object.assign(el.dataset, {
+                  hfKind: 'header',
+                  hfSection: String(gapHeader.section),
+                  hfVariant: gapHeader.variant,
+                  hfPageIdx: String(k + 1),
+                  hfPage: pageNoTextOf(k + 1),
+                  hfTotal: String(visiblePages),
+                  hfSectionPages: String(sectionPages[k + 1]),
+                })
+                el.style.bottom = 'auto'
+                // the strip sits at w:headerDist even under a fixed top margin above it: Word lets
+                // the body overprint the header there (probe 2026-10-30), as the first page draws it
+                el.style.top = `calc(100% + ${box.headerDist - metrics.marginTop}px)`
+                sizeGapHf(el, box)
+                el.style.setProperty('--hf-ml', `${bodyLeftOf(nextSec, k + 1)}px`)
+                hfEls.push(el)
+              }
+              // next page's floating header images (picture watermarks): behind-text,
+              // positioned from that page's origin (the gap's bottom edge is marginTop
+              // above it), like PaginationPreview's per-page watermark layer
+              for (const img of gapHeader.floats) {
+                hfEls.push(
+                  tagHfFloatEl(makeHfFloatImgEl(img, floatBoxOf(k + 1), 'gap'), gapHeader, k + 1),
+                )
+              }
+              return hfEls
             }
-            if (gapStripNeeded(gapHeader, edgeHeaderHf)) {
-              const box = sectionPageBox(nextSec)
-              const el = makeGapHfEl({
-                kind: 'header',
-                value: gapHeader.value ?? { text: '' },
-                images: gapHeader.images,
-                pageNo: pageNoTextOf(k + 1),
-                pageTotal: visiblePages,
-                sectionPages: sectionPages[k + 1],
-                geom: {
-                  ...hfStripGeom(nextSec, legacyBands),
-                  stripLeft: gapStripLeft(nextSec, box, k + 1),
-                  ...stripColumnW(gapHeader, 'header'),
-                },
-              })
-              Object.assign(el.dataset, {
-                hfKind: 'header',
-                hfSection: String(gapHeader.section),
-                hfVariant: gapHeader.variant,
-                hfPageIdx: String(k + 1),
-                hfPage: pageNoTextOf(k + 1),
-                hfTotal: String(visiblePages),
-                hfSectionPages: String(sectionPages[k + 1]),
-              })
-              el.style.bottom = 'auto'
-              // the strip sits at w:headerDist even under a fixed top margin above it: Word lets
-              // the body overprint the header there (probe 2026-10-30), as the first page draws it
-              el.style.top = `calc(100% + ${box.headerDist - metrics.marginTop}px)`
-              sizeGapHf(el, box)
-              el.style.setProperty('--hf-ml', `${bodyLeftOf(nextSec, k + 1)}px`)
-              hfEls.push(el)
-            }
-            // next page's floating header images (picture watermarks): behind-text,
-            // positioned from that page's origin (the gap's bottom edge is marginTop
-            // above it), like PaginationPreview's per-page watermark layer
-            for (const img of gapHeader.floats) {
-              hfEls.push(
-                tagHfFloatEl(makeHfFloatImgEl(img, floatBoxOf(k + 1), 'gap'), gapHeader, k + 1),
-              )
-            }
+            // inside the window the strips are built here (out of the commit's
+            // widget render, as they always were); outside it the box carries the
+            // factory and reconcileGapHf builds them when the page scrolls in
             const hfProps =
-              hfEls.length > 0
+              stripCount > 0
                 ? {
-                    hfEls,
+                    ...(gapStripsNeeded(k + 1)
+                      ? { hfEls: buildHfEls(), hfBuild: buildHfEls }
+                      : { hfBuild: buildHfEls }),
                     // key must cover everything baked into the widgets (both pages'
                     // formatted numbers + total count, both sections' strip geometry,
                     // and the (section, variant) each strip edits — a Different First
@@ -5482,24 +5918,9 @@ export function App() {
         }
         const layoutBatch = new LayoutBatch(editor.view)
         // split declared-height rows: resolve the engine's target heights to tr elements
-        const rowFillEls: Array<{ el: Element; targetPx: number; extraPx?: number }> = []
-        for (const f of rowFills) {
-          const b = blocks[blockIndex.firstAtTop(f.blockTop, (bb) => !!bb.tableRows)]
-          if (!b?.el) continue
-          const trs = Array.from(b.el.querySelectorAll('tr')).filter(
-            (tr) =>
-              !tr.closest('.doc-nested-table') &&
-              !tr.classList.contains('page-gap') &&
-              !tr.classList.contains('page-repeat-header'),
-          )
-          const tr = trs[f.row]
-          if (tr)
-            rowFillEls.push({
-              el: tr,
-              targetPx: f.targetPx,
-              ...(f.extraPx ? { extraPx: f.extraPx } : {}),
-            })
-        }
+        // (the merge inside the pass resolved the same list against the same
+        // blocks, so this is a no-op unless the pass left fills it could not apply)
+        const rowFillEls = rowFillTargets(blocks, rowFills)
         setRowFills(editor.view, rowFillEls, layoutBatch, factor)
         stage('rowFills')
         // oversized single-line blocks: resolve the engine's page-bottom clips to their elements
@@ -5677,18 +6098,85 @@ export function App() {
         // re-anchor them to the paper before the strips are measured/aligned
         alignTableGapFills(pm, factor)
         stage('tableGapFills')
+        // M4: only the pages near the viewport keep their header/footer strips.
+        // The pass always rescans (a page count change renumbers the pages under
+        // a window that could not follow); in the steady state the scan finds
+        // nothing to build or drop and writes nothing.
+        // M4c: the window is arithmetic — the page turns this pass just computed
+        // plus the canvas' scroll space as the last scroll sync left it — so
+        // nothing here reads a box, a client size or even scrollTop (all three
+        // pull the whole-document style+layout update in). M4d closed the last
+        // reader that used to pay for it inside the pass (the gap tops below are
+        // arithmetic too), so a pass now leaves that one layout to the frame.
+        noteHfPageCount(slices.length)
+        noteHfPageTops(pageTurnTops(cuts))
+        syncHfStrips(editor.view, pm, scrollContainerRef.current, true, {
+          zoom: factor,
+          topPx: mTopPx,
+          grid: multipageActiveRef.current != null,
+          anchor: false,
+        })
+        stage('hfWindow')
         if ((secWSpecs.length > 0 || mirrorMargins) && section) {
           const cSet = secList?.[0]?.settings ?? section
-          alignGapHfStrips(pm, pageLeftOf(cSet) + twipsToPx(cSet.marginLeft), factor)
-        }
+          const stripLeft = pageLeftOf(cSet) + twipsToPx(cSet.marginLeft)
+          hfStripAlignRef.current = (stripHost: HTMLElement) =>
+            alignGapHfStrips(stripHost, stripLeft, factor)
+          alignGapHfStrips(pm, stripLeft, factor)
+        } else hfStripAlignRef.current = null
         stage('hfStrips')
         // after setPageGaps: widget insertion is synchronous, so anchor rects are final
-        if (ledgered)
-          stampGapFlowTops(pm, cuts, pm.getBoundingClientRect().top + mTopPx * factor, factor)
+        //
+        // M4d: where the page-turn widgets landed comes from the cuts now — the
+        // slice boundary plus the trailing space the block above keeps in the DOM
+        // — so the pass reads no box here at all. `?gaptop=dom` puts the rect
+        // stamp back (the pre-M4d behaviour: 284 reads after this pass' own
+        // writes, i.e. one whole-document style+layout inside the pass); the
+        // arithmetic also steps aside where it lacks a fact (gapTopsNeedDom).
+        // the canvas origin is a box read, so the readers below ask for it only
+        // when they have something to place on screen (this 285-page document has
+        // no floating box and no cell box at all: nothing asks, nothing is read)
+        let canvasTopPx: number | null = null
+        const canvasTop = () => (canvasTopPx ??= pm.getBoundingClientRect().top)
+        const gapTopsCalc = ledgered && gapTopMode() === 'calc' && !gapTopsNeedDom(cuts)
+        if (ledgered) {
+          if (gapTopsCalc) stampGapTopsFromCuts(cuts, blocks)
+          else {
+            const widgetBoxTop = canvasTop()
+            stampGapFlowTops(pm, cuts, widgetBoxTop + mTopPx * factor, factor)
+            // M4c: the first layout after the commit is behind us, so the canvas
+            // origin the arithmetic window anchors on costs nothing here; the page
+            // turns the stamp just taught the ledger then replace the arithmetic
+            // ones, and the window catches up with where the scroller really is
+            const sc0 = scrollContainerRef.current
+            if (sc0) {
+              noteHfCanvasOrigin(
+                sc0.scrollTop + (widgetBoxTop - sc0.getBoundingClientRect().top) + mTopPx * factor,
+                factor,
+              )
+              noteHfScrollTop(sc0.scrollTop)
+              noteHfViewportHeight(sc0.clientHeight)
+            }
+          }
+          // the stamped turns re-anchor the header/footer window (M4c reads none
+          // of the scroll inputs: the throttled scroll sync hands them over)
+          noteHfPageTops(pageTurnTops(cuts))
+          const sc = scrollContainerRef.current
+          if (
+            sc &&
+            syncHfStrips(editor.view, pm, sc, false, {
+              zoom: factor,
+              topPx: mTopPx,
+              grid: multipageActiveRef.current != null,
+              anchor: false,
+            })
+          )
+            hfStripAlignRef.current?.(pm)
+        }
         syncFloatShifts(
           pm,
           floats,
-          pm.getBoundingClientRect().top + mTopPx * factor,
+          () => canvasTop() + mTopPx * factor,
           factor,
           mTopPx - twipsToPx((sections[0]?.settings ?? section)?.marginTop ?? 0),
           ledgered ? { cuts, carries } : undefined,
@@ -5696,7 +6184,7 @@ export function App() {
         stage('floatShifts')
         // Word keeps anchored objects on the page: cell boxes lifted past the
         // paper top by a negative anchor offset are pushed back down
-        clampCellBoxTops(pm, pm.getBoundingClientRect().top, factor)
+        clampCellBoxTops(pm, canvasTop, factor)
         clampCellImageTops(pm, factor)
         pinCellBoxesToPage(pm, factor, cuts)
         pinPageRelXPictures(pm, factor, cuts)
@@ -5861,6 +6349,9 @@ export function App() {
           sliceIterationsCapped: lastOut?.iterationsCapped ?? false,
           sliceRunaway: lastOut?.runaway ?? false,
           rowSplitOverflows: lastOut?.rowSplitOverflows ?? 0,
+          rowFillMerged,
+          rowFillSkip,
+          rowFillCount: rowFillsSig(rowFills).split(',').filter(Boolean).length,
           colSpecs: colSpecs.map((s) => ({
             w: s.widthPx === undefined ? null : Math.round(s.widthPx),
             dx: Math.round(s.dx),
@@ -5917,7 +6408,98 @@ export function App() {
           return gapIds
         })
       }
+      endPass(passReason)
       setLayoutRev((v) => v + 1)
+    }
+    /**
+     * Sharded pass (?layout=sharded only): the plan build of the measurement
+     * phase (`blockPlans`) and the per-block DOM measure (`measureBlocks`, as a
+     * `createMeasureCursor`) each run in slices of their own, so a long
+     * document's pass no longer chains plan build, DOM measure and page commit
+     * in one blocking task. Everything from the slicing on —
+     * prepareFlow/sliceFlow, the per-page gap and header/footer build,
+     * `layoutBatch.commit()` and the setters — stays one synchronous unit:
+     * those steps read the DOM state each other leaves behind, so a frame
+     * boundary between them would measure a half-built page.
+     *
+     * The measuring state (`measuring-natural`, `measuring-columns`) stands
+     * across the measurement's frames: the per-block reads are defined against
+     * it, and toggling it per slice would re-lay the whole flow out once a frame
+     * (and measure a different flow than the one-shot pass does).
+     *
+     * Resolves true when the pass ran (the caller then locates); false when a
+     * newer pass took the document over or the editor was torn down meanwhile —
+     * a stale slice must not measure, commit a batch or set state.
+     */
+    const remeasurePassSharded = async (dirty: number | null): Promise<boolean> => {
+      const gen = ++passSliceGenRef.current
+      const docAtPlan = editor?.state.doc
+      const t0 = performance.now()
+      const planOf = blockPlans()
+      // a plan build that fit the budget needs no frame of its own
+      if (performance.now() - t0 >= SHARD_BUDGET_MS) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+      }
+      // latest wins: a newer pass owns the document now
+      if (gen !== passSliceGenRef.current || disposed) return false
+      const pm = pmEl()
+      try {
+        // the document moved under the plan map while this slice slept: measure
+        // with fresh plans instead of a stale break structure
+        if (editor?.state.doc !== docAtPlan || !editor || !pm) {
+          remeasurePass(dirty)
+          return true
+        }
+        // the DOM state the measure reads, frames before the pass that commits it
+        const setup = prepareMeasure(pm, () => planOf)
+        const singleFlow = measureSingleFlowState()
+        let measured: MeasuredContent | null = null
+        let stale = false
+        let abandoned = false
+        if (singleFlow) pm.classList.add('measuring-columns')
+        try {
+          const cursor = createMeasureCursor(
+            pm,
+            pm.getBoundingClientRect().top + mTopPx * factor,
+            factor,
+            planOf,
+            true,
+            floatCarriesOf(editor.state),
+          )
+          // the flow the slices are measuring: a face or an image landing
+          // between two slices re-lays the blocks already measured out
+          const heightAtStart = pm.getBoundingClientRect().height
+          for (;;) {
+            if (cursor.step(SHARD_BUDGET_MS).done) break
+            await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+            // a newer pass (or the effect cleanup) owns the document now
+            if (gen !== passSliceGenRef.current || disposed || !editor) {
+              abandoned = true
+              break
+            }
+            if (
+              editor.state.doc !== docAtPlan ||
+              Math.abs(pm.getBoundingClientRect().height - heightAtStart) > 0.5
+            ) {
+              stale = true
+              break
+            }
+          }
+          if (!abandoned && !stale) measured = cursor.finish()
+        } finally {
+          if (singleFlow) pm.classList.remove('measuring-columns')
+        }
+        if (abandoned) return false
+        // a flow that moved under the slices: one task, fresh plans
+        if (!measured) remeasurePass(dirty)
+        else remeasurePass(dirty, { planOf, setup, measured })
+        return true
+      } finally {
+        // the scheduler paces the next pass off a pass's duration: count the slice
+        lastPassMs = performance.now() - t0
+        // a pass that threw must not leave the gap widgets hidden
+        pmEl()?.classList.remove('measuring-natural')
+      }
     }
     const onUpdate = (
       fastIndex: number | null = null,
@@ -5963,8 +6545,38 @@ export function App() {
       if (fresh) onUpdate()
       if (timer === null) return
       window.clearTimeout(timer)
+      // the caller reads the layout this task (?layout=sharded included)
+      remeasure(true)
+    }
+    // M5: the open latch (open-latch.ts) holds every request above until the
+    // content, the fonts and the font-alias answer are in; it calls back here to
+    // run the one pass that paginates the settled document. Subscribed before
+    // the request below, so a latch opening right after this body still lands.
+    /** a frame (or a timer, in a hidden window) then `cb`; the settle signal
+     *  that opens the latch also re-styles the document (the alias answer, a
+     *  settled metric face), which re-creates this effect in the same task: the
+     *  re-created effect's first request must land the pass before this one asks
+     *  again, so the two collapse into one */
+    let latchFrame = 0
+    let latchTimer = 0
+    const cancelLatchPass = () => {
+      if (latchFrame) cancelAnimationFrame(latchFrame)
+      if (latchTimer) window.clearTimeout(latchTimer)
+      latchFrame = 0
+      latchTimer = 0
+    }
+    const runOpenPass = () => {
+      cancelLatchPass()
+      if (disposed) return
+      if (timer !== null) window.clearTimeout(timer)
+      timer = null
       remeasure()
     }
+    const offOpenLatch = onOpenLatchOpened(() => {
+      cancelLatchPass()
+      latchFrame = requestAnimationFrame(runOpenPass)
+      latchTimer = window.setTimeout(runOpenPass, 80)
+    })
     if (isPhasedContentPending()) onUpdate()
     else remeasure()
     // async @font-face loading triggers a full reflow (line-break points change); pagination
@@ -5974,8 +6586,11 @@ export function App() {
     let hfTimer: number | undefined
     const onFontsChanged = (reprobeHf: boolean) => {
       bumpLineSampleFontEpoch()
+      bumpPassFontEpoch()
+      settleOpenLatch('fonts')
       // strut metrics measured under a fallback face before a bundled font loaded
-      if (takeSettledMetricFaces()) {
+      const metricsSettled = takeSettledMetricFaces()
+      if (metricsSettled) {
         const parsed = fileCtxRef.current.doc?.parsed
         const live = liveStylesRef.current
         if (parsed) {
@@ -5989,7 +6604,11 @@ export function App() {
         if (hfTimer) window.clearTimeout(hfTimer)
         hfTimer = window.setTimeout(() => setHfMeasureEpoch((e) => e + 1), 300)
       }
-      onUpdate()
+      // the epoch bump re-runs this effect (its header/footer heights are memo
+      // inputs), and that run's first request paginates with the re-probed strips.
+      // Running a pass here too would paginate the same document twice, once with
+      // the stale heights (M5).
+      if (!reprobeHf && !metricsSettled) onUpdate()
     }
     // the epoch bump re-runs this effect; an already-settled ready promise must not re-probe
     const fontsLoading = document.fonts.status === 'loading'
@@ -6006,6 +6625,8 @@ export function App() {
       if (!parsed) return
       if (!docFontsCoveredBy(parsed, names).length) return
       bumpLineSampleFontEpoch()
+      bumpPassFontEpoch()
+      settleOpenLatch('aliases')
       const live = liveStylesRef.current
       setDocCss(docStyleCss(live?.parsed === parsed ? { ...parsed, styles: live.styles } : parsed))
       onUpdate()
@@ -6071,6 +6692,8 @@ export function App() {
       if (timer) window.clearTimeout(timer)
       if (hfTimer) window.clearTimeout(hfTimer)
       document.fonts.removeEventListener('loadingdone', onLoadingDone)
+      offOpenLatch()
+      cancelLatchPass()
       offFontAliases()
       scroller.removeEventListener('scroll', onScroll)
       if (locateFrame) cancelAnimationFrame(locateFrame)
@@ -6097,6 +6720,7 @@ export function App() {
     singleHfPx,
     hfHeightsOf,
     measureSingleFlow,
+    measureSingleFlowState,
     colGeomsFor,
     header,
     footer,
@@ -6121,7 +6745,10 @@ export function App() {
   ])
 
   // opt-in runtime probe (window.__docsPerf): open phases, long tasks, fps
-  useEffect(() => installPerfProbe(), [])
+  useEffect(() => {
+    installPerfProbe()
+    installPerfMarkers()
+  }, [])
 
   // Zoom repaints; it does not repaginate (the effect above measures the canvas
   // at zoom 1, so its result cannot change with the zoom). Only the

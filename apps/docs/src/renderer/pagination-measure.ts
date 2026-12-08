@@ -336,7 +336,25 @@ export function blockGapRects(el: HTMLElement, inlineGaps?: Iterable<Element>): 
   return out
 }
 
-export function measureBlocks(
+/** a resumable `measureBlocks`: `step` measures to a time budget, `finish`
+ *  closes the flow and answers the content */
+export interface MeasureCursor {
+  /** measure blocks until `budgetMs` is spent (Infinity: all of them) and say
+   *  whether any remain; the next call continues after the last visited block */
+  step(budgetMs: number): { done: boolean }
+  /** the content of every visited block: the flow-closing folds run on the
+   *  first call, later calls answer it again */
+  finish(): MeasuredContent
+}
+
+/**
+ * Cursor form of `measureBlocks`: the same per-block reads in the same order,
+ * resumed where the last slice stopped instead of restarted. Nothing below
+ * writes the DOM, so a slice boundary changes *when* a block is measured, never
+ * what it measures — the sharded pass rides on this to keep a long document out
+ * of one long task.
+ */
+export function createMeasureCursor(
   pm: HTMLElement,
   origin: number,
   zoomFactor: number,
@@ -346,7 +364,7 @@ export function measureBlocks(
   /** float-carry spacer height before a block, by its position (the engine's
    *  decoration spec); plan-less blocks read the spacer element */
   carryOf?: (pos: number) => number | undefined,
-): MeasuredContent {
+): MeasureCursor {
   const blocks: BlockBox[] = []
   /** elements that became blocks (join tails look their head up here) */
   const blockEls = new Set<HTMLElement>()
@@ -373,11 +391,22 @@ export function measureBlocks(
   )
   const imgsByBlock = bucketByBlock(pm, 'img')
   const tablesByBlock = bucketByBlock(pm, 'table')
-  for (const el of Array.from(pm.children) as HTMLElement[]) {
+
+  const els = Array.from(pm.children) as HTMLElement[]
+  let next = 0
+  let result: MeasuredContent | null = null
+  // a slice boundary can let the canvas scroll while `origin` stays where the
+  // pass read it: every block rect below moves with the scroll, so a later slice
+  // offsets the origin by the canvas top's drift since the first one (0 when the
+  // whole flow is one slice, i.e. the old path)
+  let canvasTopAtStart: number | null = null
+
+  /** one top-level block of the flow, in document order (the old loop body) */
+  function measureBlock(el: HTMLElement, origin: number): void {
     const rect = el.getBoundingClientRect()
     if (el.classList.contains('page-gap') || el.classList.contains('page-float-host')) {
       gapAccum += rect.height
-      continue
+      return
     }
     // a paragraph joined onto the previous one (pending paragraph-mark deletion
     // in a final-text view) shares its line: it extends that block, not a new
@@ -396,12 +425,12 @@ export function measureBlocks(
         const bottom = (rect.bottom - origin - gapAccum) / zoomFactor
         prev.height = Math.max(prev.height, bottom - prev.top)
         prev.domHeight = prev.height
-        continue
+        return
       }
     }
     if (el.classList.contains('page-float-carry')) {
       carryApplied += rect.height / zoomFactor
-      continue
+      return
     }
     // floating-anchor boxes: absolute children of a zero-height wrapper; record
     // shift-neutral virtual positions so pages can be extended to contain them
@@ -479,7 +508,7 @@ export function measureBlocks(
       const idx = el.getAttribute('data-idx')
       if (idx) sectBreaks.add(parseInt(idx, 10))
       else if (el.dataset.sectBreak) unsavedSectBreaks++
-      continue
+      return
     }
     // Word ignores page-type w:br inside table cells, and breaks inside a
     // textbox lay out that box's own text — neither may break the body flow
@@ -495,7 +524,7 @@ export function measureBlocks(
     // zero-height blocks are skipped, except a break carrier (e.g. a floating
     // textbox whose anchor paragraph holds a page-type w:br or pageBreakBefore)
     // must still be seen
-    if (rect.height <= 0 && !hasBreak && !pageBreakBefore) continue
+    if (rect.height <= 0 && !hasBreak && !pageBreakBefore) return
     blockEls.add(el)
     // in-block gaps from mid-paragraph page breaks: subtract from block height and add to the gap accumulator for later blocks
     const gapRects = blockGapRects(el, gapInlinesByBlock.get(el) ?? [])
@@ -822,43 +851,79 @@ export function measureBlocks(
     if (!floated) gapAccum += innerGap
     totalHeight = Math.max(totalHeight, top + height)
   }
-  // inter-block CSS margin (space after): rect height excludes it, but it occupies
-  // vertical layout space. Attribute it to the previous block's spaceAfterPx and add
-  // it to the height, so the engine's capacity bookkeeping matches Y coordinates and
-  // the "trailing space doesn't consume page capacity" rule (Word breaks by text only) applies.
-  for (let i = 0; i + 1 < blocks.length; i++) {
-    // a page/margin-anchored float takes no flow space: the distance to the
-    // next block is its own applied shift (or that block clearing it), and
-    // folding it in would cancel the shift on the next pass
-    if (blocks[i].pageRelVyPx !== undefined) continue
-    const gap = blocks[i + 1].top - (blocks[i].top + blocks[i].height)
-    if (gap > 0.5) {
-      blocks[i].spaceAfterPx = (blocks[i].spaceAfterPx ?? 0) + gap
-      blocks[i].height += gap
+
+  function step(budgetMs: number): { done: boolean } {
+    const canvasTop = pm.getBoundingClientRect().top
+    if (canvasTopAtStart === null) canvasTopAtStart = canvasTop
+    const sliceOrigin = origin + (canvasTop - canvasTopAtStart)
+    const deadline = Number.isFinite(budgetMs) ? performance.now() + budgetMs : Infinity
+    while (next < els.length) {
+      measureBlock(els[next++], sliceOrigin)
+      if (performance.now() >= deadline) break
     }
+    return { done: next >= els.length }
   }
-  foldForcedLeadSpaceBefore(blocks)
-  // leading offset before the first block (first-paragraph space-before): Word
-  // consumes page capacity with it, so fold it in like the inter-block margins
-  // (space-before semantics: counted before the block's own lines)
-  const first = blocks[0]
-  const firstIsTable =
-    !!first?.el && (first.el.matches('table') || !!tablesByBlock.get(first.el)?.length)
-  if (first && !firstIsTable) {
-    // the plan's margin for a planned block, the DOM offset otherwise; what the
-    // DOM adds beyond the plan is editor chrome (break indicator) and stays an
-    // offset Word reserves nothing for
-    const lead = first.marginBeforePx ?? first.top
-    if (first.shadowScrape) first.shadowScrape.leadPx = first.top
-    if (lead > 0.5) {
-      const rest = first.top - lead
-      first.spaceBeforePx = (first.spaceBeforePx ?? 0) + lead
-      first.height += lead
-      first.top = rest > 0.1 ? rest : 0
-      first.leadFoldPx = lead
+
+  /** the folds that close the flow (they read the measured blocks, not the DOM) */
+  function close(): MeasuredContent {
+    if (result) return result
+    // inter-block CSS margin (space after): rect height excludes it, but it occupies
+    // vertical layout space. Attribute it to the previous block's spaceAfterPx and add
+    // it to the height, so the engine's capacity bookkeeping matches Y coordinates and
+    // the "trailing space doesn't consume page capacity" rule (Word breaks by text only) applies.
+    for (let i = 0; i + 1 < blocks.length; i++) {
+      // a page/margin-anchored float takes no flow space: the distance to the
+      // next block is its own applied shift (or that block clearing it), and
+      // folding it in would cancel the shift on the next pass
+      if (blocks[i].pageRelVyPx !== undefined) continue
+      const gap = blocks[i + 1].top - (blocks[i].top + blocks[i].height)
+      if (gap > 0.5) {
+        blocks[i].spaceAfterPx = (blocks[i].spaceAfterPx ?? 0) + gap
+        blocks[i].height += gap
+      }
     }
+    foldForcedLeadSpaceBefore(blocks)
+    // leading offset before the first block (first-paragraph space-before): Word
+    // consumes page capacity with it, so fold it in like the inter-block margins
+    // (space-before semantics: counted before the block's own lines)
+    const first = blocks[0]
+    const firstIsTable =
+      !!first?.el && (first.el.matches('table') || !!tablesByBlock.get(first.el)?.length)
+    if (first && !firstIsTable) {
+      // the plan's margin for a planned block, the DOM offset otherwise; what the
+      // DOM adds beyond the plan is editor chrome (break indicator) and stays an
+      // offset Word reserves nothing for
+      const lead = first.marginBeforePx ?? first.top
+      if (first.shadowScrape) first.shadowScrape.leadPx = first.top
+      if (lead > 0.5) {
+        const rest = first.top - lead
+        first.spaceBeforePx = (first.spaceBeforePx ?? 0) + lead
+        first.height += lead
+        first.top = rest > 0.1 ? rest : 0
+        first.leadFoldPx = lead
+      }
+    }
+    return (result = { blocks, totalHeight, floats, sectBreaks })
   }
-  return { blocks, totalHeight, floats, sectBreaks }
+
+  return { step, finish: close }
+}
+
+/**
+ * The whole flow measured in this task: `createMeasureCursor` run to its end.
+ * The old path (`?layout=old`); the sharded pass slices the same cursor.
+ */
+export function measureBlocks(
+  pm: HTMLElement,
+  origin: number,
+  zoomFactor: number,
+  planOf?: PlanOf,
+  shadow = false,
+  carryOf?: (pos: number) => number | undefined,
+): MeasuredContent {
+  const cursor = createMeasureCursor(pm, origin, zoomFactor, planOf, shadow, carryOf)
+  cursor.step(Infinity)
+  return cursor.finish()
 }
 
 /**

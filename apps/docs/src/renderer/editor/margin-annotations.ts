@@ -749,8 +749,14 @@ export function syncMarginAnnotations(
   cuts?: readonly PageCut[],
 ): void {
   const f = zoomFactor
-  const wrapRect = wrap.getBoundingClientRect()
-  const pmRect = pm.getBoundingClientRect()
+  // M4d: both boxes are read on first use, not on entry. A document with no
+  // comments and no tracked changes places nothing and this function runs inside
+  // a pagination pass, where the first rect read after the pass' own writes lays
+  // the whole document out (~1 s on 285 pages).
+  let wrapBox: DOMRect | null = null
+  let pmBox: DOMRect | null = null
+  const wrapRect = (): DOMRect => (wrapBox ??= wrap.getBoundingClientRect())
+  const pmRect = (): DOMRect => (pmBox ??= pm.getBoundingClientRect())
   const simple = !!wrap.closest('.rev-display-simple')
   const opts = trackChangesOptionsState.current
   const balloons = currentBalloonMode(wrap)
@@ -777,7 +783,11 @@ export function syncMarginAnnotations(
       }
       for (const r of el.getClientRects()) {
         if (r.height > 0)
-          segs.push({ top: (r.top - wrapRect.top) / f, bottom: (r.bottom - wrapRect.top) / f, pos })
+          segs.push({
+            top: (r.top - wrapRect().top) / f,
+            bottom: (r.bottom - wrapRect().top) / f,
+            pos,
+          })
       }
     }
   }
@@ -807,7 +817,7 @@ export function syncMarginAnnotations(
   const localThread = (c: CommentInfo, rect: DOMRect, blockAnchor: HTMLElement | null) => {
     // block-anchored threads have no .doc-comment span: flash the block itself
     const flash = blockAnchor ? () => flashEls([blockAnchor]) : () => flashAnchors(pm, c.id)
-    const top = (rect.top - wrapRect.top) / f
+    const top = (rect.top - wrapRect().top) / f
     const selected = flags.focus === c.id || flags.popup === c.id
     icons.push({
       sticky: true,
@@ -823,8 +833,8 @@ export function syncMarginAnnotations(
       top,
       // leader start: end of the marked range, or start of the anchor paragraph's
       // first line for range-less comments (bare w:commentReference on an empty run)
-      y: blockAnchor ? top + Math.min(rect.height / f, 16) : (rect.bottom - wrapRect.top) / f - 1,
-      x: ((blockAnchor ? rect.left : rect.right) - wrapRect.left) / f,
+      y: blockAnchor ? top + Math.min(rect.height / f, 16) : (rect.bottom - wrapRect().top) / f - 1,
+      x: ((blockAnchor ? rect.left : rect.right) - wrapRect().left) / f,
       make: () => {
         const bubble = makeBubble(
           c,
@@ -870,7 +880,7 @@ export function syncMarginAnnotations(
     for (const r of collectRevisions(view.state.doc)) {
       if (r.kind !== 'rowDel' && r.kind !== 'cellDel') continue
       const p = anchorPointFor(view, pm, r.from)
-      if (p) segs.push(hiddenLineSeg(p, wrapRect, f, r.from))
+      if (p) segs.push(hiddenLineSeg(p, wrapRect(), f, r.from))
     }
   }
   if (view && (simple || revKinds.size > 0)) {
@@ -879,13 +889,13 @@ export function syncMarginAnnotations(
       if (!hiddenDel && !revKinds.has(g.kind)) continue
       const p = anchorPointFor(view, pm, g.from)
       if (!p) continue
-      if (hiddenDel) segs.push(hiddenLineSeg(p, wrapRect, f, g.from))
+      if (hiddenDel) segs.push(hiddenLineSeg(p, wrapRect(), f, g.from))
       if (simple || !revKinds.has(g.kind)) continue
       placed.push({
         sticky: false,
-        top: (p.top - wrapRect.top) / f,
-        y: (p.bottom - wrapRect.top) / f - 1,
-        x: (p.left - wrapRect.left) / f,
+        top: (p.top - wrapRect().top) / f,
+        y: (p.bottom - wrapRect().top) / f - 1,
+        x: (p.left - wrapRect().left) / f,
         make: () => makeRevBubble(g),
       })
     }
@@ -930,10 +940,10 @@ export function syncMarginAnnotations(
   // a left column pads the wrap on the paper's side: the paper just moved, so
   // re-measure it and carry the anchors (measured above) along
   const paperNow = pm.getBoundingClientRect()
-  const shiftX = (paperNow.left - pmRect.left) / f
-  const paperLeft = (paperNow.left - wrapRect.left) / f
-  const paperRight = (paperNow.right - wrapRect.left) / f
-  const bands = pageBandsOf(pm, wrapRect, wrapRect.height / f, f, cuts)
+  const shiftX = (paperNow.left - pmRect().left) / f
+  const paperLeft = (paperNow.left - wrapRect().left) / f
+  const paperRight = (paperNow.right - wrapRect().left) / f
+  const bands = pageBandsOf(pm, wrapRect(), wrapRect().height / f, f, cuts)
   if (revColumn) {
     for (const b of bands) {
       const strip = document.createElement('div')

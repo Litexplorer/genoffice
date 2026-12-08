@@ -3744,6 +3744,36 @@ export function configureDocsRuntime(config: DocsRuntimeConfig): void {
   pendingOpenPath = null
 }
 
+/**
+ * `--layout=sharded` / `--perf` on the launch command line reach the renderer as
+ * `?layout=sharded` / `?perf` (dev: `npm run dev -- --layout=sharded --perf`), the
+ * same switch the renderer already reads from its URL, so the pagination path and
+ * the perf marks can be turned on from the outside without editing code. No flags
+ * mean an empty query: the renderer stays on the old path with no marks.
+ */
+function launchPerfQuery(argv: readonly string[] = process.argv): Record<string, string> {
+  const query: Record<string, string> = {}
+  for (const arg of argv) {
+    const layout = /^--layout=(old|sharded)$/.exec(arg)?.[1]
+    if (layout) query.layout = layout
+    else if (arg === '--perf') query.perf = '1'
+    // M4 rollback/diagnostics: --hf=all builds every page's header/footer
+    // strips (pre-virtualization behaviour), --hf=window (default) only the
+    // pages near the viewport
+    else if (arg === '--hf=all' || arg === '--hf=window' || arg === '--hf=none')
+      query.hf = arg.slice('--hf='.length)
+    // M4c: how the visible page range is found — `calc` from the pass' own page
+    // geometry (default), `dom` from the gap boxes' rects (the pre-M4c cost)
+    else if (arg === '--hfwin=dom' || arg === '--hfwin=calc')
+      query.hfwin = arg.slice('--hfwin='.length)
+    // M4d: how a pass learns where its page-gap widgets landed — `calc` from the
+    // cuts (default, no box read), `dom` from their rects (the pre-M4d stamp)
+    else if (arg === '--gaptop=dom' || arg === '--gaptop=calc')
+      query.gaptop = arg.slice('--gaptop='.length)
+  }
+  return query
+}
+
 let mainWindow: BrowserWindow | null = null
 let rendererReady = false
 let pendingOpenPath = findOpenableDocPath(process.argv)
@@ -6955,7 +6985,7 @@ export function createDocsWindow(openPath?: string): BrowserWindow {
     return { action: 'deny' }
   })
 
-  void win.loadURL(rendererUrl(runtime.rendererUrl, 'docs'))
+  void win.loadURL(rendererUrl(runtime.rendererUrl, 'docs', launchPerfQuery()))
   // close guard for standalone-window mode (tab mode goes through the same flow via the shell's tab-manager/window-close path)
   let closeConfirmed = false
   win.on('close', (event) => {
@@ -7174,7 +7204,9 @@ export function createDocsView(openPath?: string): WebContentsView {
 
   // mode=tab: the shell's tab strip owns the traffic lights / caption buttons,
   // so the ribbon must not reserve space for them
-  void view.webContents.loadURL(rendererUrl(runtime.rendererUrl, 'docs', { mode: 'tab' }))
+  void view.webContents.loadURL(
+    rendererUrl(runtime.rendererUrl, 'docs', { mode: 'tab', ...launchPerfQuery() }),
+  )
   // view.webContents becomes undefined after destroy, so grab the id beforehand
   const wcId = view.webContents.id
   view.webContents.once('destroyed', () => {

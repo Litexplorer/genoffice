@@ -11,6 +11,9 @@ import {
   pageOwners,
   pageLeadsOf,
   pagePaperEdges,
+  pageTurnTops,
+  gapTopsNeedDom,
+  stampGapTopsFromCuts,
   topPushAt,
   type GapLedgerEntry,
 } from '../src/renderer/pagination-cuts'
@@ -446,5 +449,65 @@ describe('gap ledger on the cuts', () => {
     expect(flowOffsetAt(cuts, [], 405)).toBe(0)
     expect(flowOffsetAt(cuts, [], 410)).toBe(220)
     expect(learnGapFlowTops(cuts, [410])).toBe(false)
+  })
+})
+
+describe('gap tops from the cuts (M4d: no box is read)', () => {
+  const entry = (page: number, extra: Partial<GapLedgerEntry> = {}): GapLedgerEntry => ({
+    page,
+    kind: 'block',
+    heightPx: 220,
+    marginBottomPx: 96,
+    marginTopPx: 96,
+    marginLeftPx: 90,
+    topPushPx: 0,
+    pullUpPx: 0,
+    repeatHeaderPx: 0,
+    ...extra,
+  })
+  const cutsOf = (blocks: BlockBox[], ends: number[]) =>
+    buildPageCuts(
+      blocks,
+      ends.map((end, i) => slice(i === 0 ? 0 : ends[i - 1], end)),
+      [geom(400)],
+      [{ headerPx: 0, footerPx: 0 }],
+    )
+
+  it('puts a block lead turn one margin-bottom below the boundary (the space the DOM keeps)', () => {
+    const blocks = [
+      para(0, 400, { spaceAfterPx: 10 }),
+      para(400, 400, { spaceAfterPx: 12 }),
+      para(800, 400),
+    ]
+    const cuts = cutsOf(blocks, [400, 800, 1200])
+    applyGapLedger(cuts, [entry(1), entry(2)])
+    stampGapTopsFromCuts(cuts, blocks)
+    expect(cuts[1].gap?.flowTopPx).toBe(410)
+    expect(cuts[2].gap?.flowTopPx).toBe(812)
+    // and the consumers read them exactly like the learned ones
+    // page turns are canvas y: the stamped top plus the gaps above it
+    expect(pageTurnTops(cuts)).toEqual([0, 410, 812 + 220])
+    expect(pagePaperEdges(cuts, 96)[0]).toMatchObject({ gapTop: 96 + 410 })
+  })
+
+  it('leaves a turn inside a block on the boundary (the widget is on the page-opening line)', () => {
+    const blocks = [para(0, 900, { spaceAfterPx: 10 })]
+    const cuts = cutsOf(blocks, [500, 900])
+    expect(cuts[1].lead).toEqual({ block: 0, kind: 'line', lineOffset: 500 })
+    applyGapLedger(cuts, [entry(1)])
+    stampGapTopsFromCuts(cuts, blocks)
+    expect(cuts[1].gap?.flowTopPx).toBe(500)
+  })
+
+  it('steps aside for the turns the arithmetic does not model', () => {
+    const cuts = cutsOf([para(0, 400), para(400, 400), para(800, 400)], [400, 800, 1200])
+    applyGapLedger(cuts, [entry(1), entry(2, { kind: 'table', floatGap: true })])
+    expect(gapTopsNeedDom(cuts)).toBe(true)
+    const plain = cutsOf([para(0, 400), para(400, 400), para(800, 400)], [400, 800, 1200])
+    applyGapLedger(plain, [entry(1), entry(2)])
+    expect(gapTopsNeedDom(plain)).toBe(false)
+    const pulled = cutsOf([para(0, 400), para(400, 400), para(800, 400)], [400, 800, 1200])
+    applyGapLedger(pulled, [entry(1), entry(2, { pullUpPx: 30 })])
+    expect(gapTopsNeedDom(pulled)).toBe(true)
   })
 })

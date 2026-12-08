@@ -20,6 +20,7 @@ import {
 import { pageOfY as pageOfCut } from '../pagination-slices'
 import { TopLevelPositions } from './top-level-pos'
 import { appliedFloatShift, floatShiftTarget, layoutHealth, writeFloatShift } from './layout-health'
+import { gapStripsNeeded } from './hf-window'
 
 const anchorRange = rangeSlot()
 
@@ -582,7 +583,13 @@ export function isPageTurn(el: Element): boolean {
 }
 
 /** one read after setPageGaps: where the page-turn widgets landed, in flow px
- *  from `origin` (the first page's content top on screen) */
+ *  from `origin` (the first page's content top on screen).
+ *
+ *  M4d keeps this as the `?gaptop=dom` comparison path: every one of these rect
+ *  reads follows the pass' own writes, so the first lays the whole document out
+ *  inside the pass (~1.0–1.7 s on 285 pages) and the readers after the commit
+ *  invalidate that layout again. The default path is arithmetic and reads
+ *  nothing (`pagination-cuts.stampGapTopsFromCuts`). */
 export function stampGapFlowTops(
   pm: HTMLElement,
   cuts: readonly PageCut[],
@@ -707,6 +714,10 @@ export type PageGapSpec = {
   notesKey?: string
   /** Previous page's footer / next page's header (ready-made positioned .page-gap-hf elements) and their content signature */
   hfEls?: HTMLElement[]
+  /** M4: the same strips as a factory, called only while the page is inside the
+   *  visibility window (hf-window, reconcileGapHf). The gap box is always built,
+   *  so page count, page offsets and the flow stay what they were */
+  hfBuild?: () => HTMLElement[]
   hfKey?: string
   /** w:tblHeader repetition: cloned header rows rendered right after a table gap
    *  (the slicing engine already reserved their height on the new page) */
@@ -743,6 +754,70 @@ export type PageGapSpec = {
   | { pos: number; kind?: Exclude<GapKind, 'block'> }
 )
 
+/** a gap widget whose header/footer strips are built on demand (M4, hf-window) */
+type HfHost = HTMLElement & {
+  /** the page-gap-hf elements this page's strips are made of */
+  __hfBuild?: () => HTMLElement[]
+  /** where they live: the gap's paper box */
+  __hfPaper?: Element
+  /** the strips currently in the document (absent outside the visibility window) */
+  __hfNodes?: HTMLElement[]
+}
+
+function fillGapHf(el: HfHost): boolean {
+  if (el.__hfNodes || !el.__hfBuild || !el.__hfPaper) return false
+  const nodes = el.__hfBuild()
+  for (const n of nodes) el.__hfPaper.append(n)
+  el.__hfNodes = nodes
+  return true
+}
+
+function emptyGapHf(el: HfHost): boolean {
+  if (!el.__hfNodes) return false
+  for (const n of el.__hfNodes) n.remove()
+  el.__hfNodes = undefined
+  return true
+}
+
+/** whether a gap's strips may be dropped (an open strip editor lives inside them) */
+function hfStripsIdle(el: HfHost): boolean {
+  return el.__hfPaper?.querySelector('.page-hf-editing') == null
+}
+
+/**
+ * M4: build the header/footer strips of the page gaps that entered the
+ * visibility window and drop the ones that left it (hf-window). Decisions come
+ * from the window alone — no DOM read — so a scroll never forces a layout, and
+ * the gap boxes stay exactly where they were: page count, page offsets and the
+ * flow are untouched. Mutating widget DOM pauses ProseMirror's observer (as
+ * bridge() below does): a reparse would wipe attributes that do not round-trip.
+ *
+ * Returns whether the DOM changed (the caller then re-runs the strip alignment
+ * for differing-width documents).
+ */
+export function reconcileGapHf(view: EditorView): boolean {
+  const pm = view.dom as HTMLElement
+  const fills: HfHost[] = []
+  const empties: HfHost[] = []
+  for (const el of Array.from(pm.querySelectorAll<HfHost>('.page-gap[data-hf-gap-page]'))) {
+    const page = Number(el.dataset.hfGapPage)
+    if (!el.__hfBuild || !Number.isFinite(page)) continue
+    if (gapStripsNeeded(page)) {
+      if (!el.__hfNodes) fills.push(el)
+    } else if (el.__hfNodes && hfStripsIdle(el)) empties.push(el)
+  }
+  if (fills.length === 0 && empties.length === 0) return false
+  const obs = (view as unknown as { domObserver?: { stop(): void; start(): void } }).domObserver
+  obs?.stop()
+  try {
+    for (const el of empties) emptyGapHf(el)
+    for (const el of fills) fillGapHf(el)
+  } finally {
+    obs?.start()
+  }
+  return true
+}
+
 /** Rebuild all page gaps (an empty list clears them); each gap carries its own margins (sections differ) */
 export function setPageGaps(
   view: EditorView,
@@ -773,7 +848,7 @@ export function setPageGaps(
   let ordinal = -1
   for (const gap of gaps) {
     ordinal++
-    const { metrics, notes, hfEls } = gap
+    const { metrics, notes, hfEls, hfBuild } = gap
     let pos: number
     let kind: GapKind
     if ('el' in gap) {
@@ -836,6 +911,9 @@ export function setPageGaps(
     const mKey = `${metrics.marginTop},${metrics.marginBottom},${metrics.bodyMarginBottom ?? -1},${metrics.marginLeft},${metrics.marginRight},${Math.round(gap.pullUp ?? 0)},${Math.round(gap.boundaryY ?? -1)},${gap.cols ?? 0},${Math.round(metrics.pageLeft ?? -1)}`
     const build = (as: GapKind) => {
       const el = makeGapEl(metrics, as, gap.cols)
+      // M4: the page this gap opens (0-based slice), the key hf-window and
+      // reconcileGapHf build and drop the strips by
+      if (gap.page !== undefined) el.dataset.hfGapPage = String(gap.page)
       // margins don't apply to table-rows and cuts are zero-height markers;
       // tables inside mixed-column regions are out of scope anyway (v1)
       if (gap.pullUp && as !== 'cut' && as !== 'table') el.style.marginTop = `-${gap.pullUp}px`
@@ -846,7 +924,18 @@ export function setPageGaps(
         : el.querySelector('.page-gap-paper')
       if (paper) {
         if (notes) paper.appendChild(notes)
-        for (const hf of hfEls ?? []) paper.appendChild(hf)
+        const host = el as HfHost
+        // the strips of a virtualized page come and go with the visibility
+        // window (reconcileGapHf); the factory stays on the box either way
+        if (hfBuild && gap.page !== undefined) {
+          host.__hfPaper = paper
+          host.__hfBuild = hfBuild
+        }
+        if (hfEls) {
+          for (const hf of hfEls) paper.appendChild(hf)
+          if (host.__hfBuild) host.__hfNodes = hfEls
+        } else if (host.__hfBuild && gap.page !== undefined && gapStripsNeeded(gap.page))
+          fillGapHf(host)
       }
       return el
     }
@@ -1686,13 +1775,17 @@ export function syncFloatShifts(
     pageRelFromPage?: boolean
     noSpill?: boolean
   }>,
-  origin: number,
+  /** screen y of the first page's content top; a function is called only if a
+   *  box is actually placed (M4d: the read lays the whole document out, and a
+   *  pass must not pay that when it has no floating box to shift) */
+  originIn: number | (() => number),
   factor: number,
   firstPagePush = 0,
   /** the pass's cuts and carry spacers; without them the gap widgets are walked */
   layout?: { cuts: readonly PageCut[]; carries: readonly FlowCarry[] },
 ): void {
   if (floats.length === 0) return
+  const origin = typeof originIn === 'number' ? originIn : originIn()
   type Place = { above: number; pageStart: number; pagePush: number; widgetTop?: number }
   // in-table gap rows / repeated-header clones displace the DOM below them just
   // like top-level gap widgets: a float anchored after a multi-page table would
@@ -2035,12 +2128,20 @@ export function syncAnchorBands(pm: HTMLElement, factor: number, modernLayout = 
  * so the shift has no layout feedback. Idempotent via the same
  * --page-float-dy channel as syncFloatShifts.
  */
-export function clampCellBoxTops(pm: HTMLElement, paperTop: number, factor: number): void {
+export function clampCellBoxTops(
+  pm: HTMLElement,
+  /** screen y of the paper top; a function is called only when a cell box
+   *  exists (M4d: a read lays the whole document out) */
+  paperTopIn: number | (() => number),
+  factor: number,
+): void {
   const boxes = Array.from(
     pm.querySelectorAll<HTMLElement>(
       '.doc-cell-boxes > .doc-textbox:not([data-cell-page]), .doc-cell-boxes > div:not([data-cell-page])',
     ),
   )
+  if (boxes.length === 0) return
+  const paperTop = typeof paperTopIn === 'number' ? paperTopIn : paperTopIn()
   const rects = boxes.map((box) => box.getBoundingClientRect())
   boxes.forEach((box, i) => {
     const r = rects[i]
