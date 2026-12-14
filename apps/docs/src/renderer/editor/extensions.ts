@@ -10,18 +10,36 @@ import {
 } from '../text-layout/run-faces'
 import { textParaLineBox } from '../text-layout/para-line-box'
 import { planStrayTab } from '../text-layout/stray-tab-stop'
+import { runOwnLatinFace } from '../text-layout/script-rules'
 import { inlineSegments, type InlineRun, type InlineSegments } from '../text-layout/inline-segments'
-import { MultiSelect } from './multi-select'
+import { isMultiSelectModifier, MultiSelect } from './multi-select'
+import { retypedCellParas } from './retyped-cell-paras'
+import { pictureDisplaySrc, type PictureVector } from './picture-vectors'
 import { CrossCellDrag } from './cross-cell-drag'
-import { Editor, Extension, Node } from '@tiptap/core'
+import { Editor, Extension, Node, type AnyExtension } from '@tiptap/core'
 import { SHAPE_INLINE_WRAP } from './floating-z-order'
+import { resizeDragOf, snappedDragPointer, snappedResize } from './drawing-grid'
 import { selectBoxAt, selectedBoxPlugin } from './selected-box'
+import { boxWithSize } from './shape-size'
+import {
+  objectMultiSelectPlugin,
+  type GroupBox,
+  type GroupMemberSource,
+  type ObjectUnit,
+  type OffsetFrame,
+} from './object-multi-select'
+import { encloseMarkClass, eqLayoutText } from './eq-layout'
 import { StreamingTailGuardExtension } from './streaming-tail-guard'
+import { SectionEditGuardExtension } from './section-edit-guard'
+import { PermRegionsExtension } from './perm-regions'
+import { AiScopeGuardExtension } from './ai-scope-guard'
 import { wrapGroupCss, type WrapPicture } from './wrap-group'
+import { linkMarkPairing } from './link-mark-pairing'
 import type { ChainedCommands, RawCommands } from '@tiptap/core'
 import { Gapcursor, UndoRedo } from '@tiptap/extensions'
 import { DOMSerializer } from '@tiptap/pm/model'
-import type { DOMOutputSpec, Node as PmNode } from '@tiptap/pm/model'
+import { underlineDecls } from './run-typography'
+import type { DOMOutputSpec, Mark as PmMark, Node as PmNode } from '@tiptap/pm/model'
 import {
   AllSelection,
   NodeSelection,
@@ -33,7 +51,7 @@ import {
   type Transaction,
 } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { appendsAtEnd, touchedTopLevelBlocks } from './touched-blocks'
+import { appendsAtEnd, HeldBlocks, touchedTopLevelBlocks } from './touched-blocks'
 import { containsNode, localEditBlocks, touchedNeedsRecompute } from './local-edit'
 import { BalloonMarkersExtension } from './balloon-markers'
 import { installProseMirrorPerf } from './prosemirror-perf'
@@ -74,12 +92,16 @@ import {
   SIMSUN_GAP_CHAR_RE,
 } from '../text-layout/font-rules'
 import { textAlignDecl } from './text-effects'
+import { citationOf } from './citations'
 import { noteMarkText } from '../note-format'
 import { t } from '../i18n/locale'
 import {
+  ommlToLatex,
   ommlToMathML,
   parseLazyMediaUrl,
   patchMathTokens,
+  bookmarkNamesOf,
+  readEquationNumberField,
   type ChartDisplay,
   type DiagramDisplay,
   type DocDefaults,
@@ -97,19 +119,30 @@ import {
   type TabStop,
   type TableCell,
   type TableModel,
+  type RelSize,
   type TextboxDisplay,
   type TextboxListMarker,
+  TEXTBOX_VERTS,
+  rubyAlignOf,
 } from '@genoffice/docx-engine'
 import {
   substituteBullet,
   markerFallbackFace,
   SEGOE_UI_SYMBOL_RE,
   computeListMarkerInfos,
+  formatNumber,
   markerTabAdvance,
   type ListItemRef,
 } from './numbering'
 import { symbolFontCovers } from '../font-check'
-import { dropActiveSubEditor, notifySubEditorState, setActiveSubEditor } from './active-editor'
+import {
+  dropActiveSubEditor,
+  notifySubEditorState,
+  setActiveSubEditor,
+  trackTextboxEditor,
+} from './active-editor'
+import { trackUndoNames, undoRedoNames, withStepName, type UndoName } from '../commands/undo-names'
+import { onEditableChange } from './editable'
 import {
   type BorderLine,
   borderDrawnPx,
@@ -120,6 +153,7 @@ import {
 import { borderLineCss } from './hf-dom'
 import {
   clipboardParaAttrs,
+  endIndentDecl,
   fromPmNode,
   isBandOffsetPicture,
   isSpaceOnlyParagraph,
@@ -128,6 +162,7 @@ import {
   paraDeclaredFontFamily,
   perLineFactors,
   pictureMarkLineFactor,
+  strutHalfPoints,
   toAttrs,
   type ParaLayoutNode,
   type ParaLayoutOptions,
@@ -154,6 +189,8 @@ import {
   dkTableBorders,
 } from './dark-page'
 import { effectivePPrCss } from './effective-css'
+import { mathJcVars, mathLimits } from './math-defaults'
+import { observeMathWrap } from './math-wrap'
 import { fillInk } from './shading-ink'
 import { FloatTableSpacingExtension } from './float-table-spacing'
 import {
@@ -163,6 +200,7 @@ import {
   PaginationGapsExtension,
   RowFillsExtension,
 } from './pagination-gaps'
+import { SectionEndnotesExtension } from './section-endnotes'
 import {
   CaretMarksMemory,
   FORMAT_MARKS,
@@ -177,16 +215,18 @@ import { WrapObstaclesExtension } from './wrap-obstacles'
 import { textboxBandBottom, textboxBandTop } from './obstacle-plan'
 export { textboxBandBottom, textboxBandTop } from './obstacle-plan'
 import { TableHandle } from './table-handle'
-import { TRACK_IGNORE, TrackChangesExtension } from './revisions'
+import { activeTracking, TRACK_IGNORE, TrackChangesExtension } from './revisions'
 import {
   cellSpacingBorderPx,
   cellSpacingGridSharesTwips,
+  heldPictureToken,
   inlineToRuns,
   runsToInline,
   textboxParaSignature,
   type PmNode as PmJson,
 } from './convert'
 import { inlineMathML } from './equation'
+import { copiedMathKey, mathClipboardPlugin, pastedMathAttrs } from './math-clipboard'
 import { constrainTableWidthAtCell } from './table-sizing'
 import { tableColumnDrag } from './table-column-drag'
 import { tableRowDrag } from './table-row-drag'
@@ -222,18 +262,21 @@ import {
   InsMark,
   CtrlCheckboxMark,
   FormatOffClearExtension,
+  HIGHLIGHT_CSS,
   InstrFieldMark,
   SymMark,
   ItalicMark,
   LinkMark,
   RefFieldMark,
   RevisionOriginalExtension,
+  RangeBookmarkMark,
   RprChangeMark,
   StrikeMark,
   TextStyleMark,
   UnderlineMark,
 } from './marks'
 import { DocRedaction } from './redaction'
+import { textColorValue } from './text-color'
 import {
   DropCapExtension,
   MoveRevisionExtension,
@@ -246,26 +289,53 @@ import {
   SearchHighlightExtension,
   TabStopExtension,
   WsRunLineHeightExtension,
+  TrailingSpaceFillExtension,
 } from './decoration-extensions'
+import { rubyReadingCss } from './phonetic-guide'
 import { JustifyShrinkExtension } from './justify-shrink'
+import { HyphenationExtension } from './hyphenation'
+import { followStaticHyphenation } from './hyphenation-static'
 import { CjkPunctShrinkExtension } from './cjk-punct-shrink'
-import { AutoDirectionExtension } from './direction'
+import { TextAlignmentExtension } from './text-alignment'
+import { CellFitTextExtension } from './cell-fit-text'
+import { FrameGroupExtension } from './frame-group'
+import { AutoDirectionExtension, firstStrongDir } from './direction'
 import { AutoCorrectExtension } from './autocorrect'
+import { LanguageDetectExtension } from './language-detect'
+import { autocorrectEnabled } from '../autocorrect-pref'
 import { InactiveSelectionExtension } from './inactive-selection'
+import { GrammarMarksExtension } from './grammar-marks'
 import { FieldCodesExtension } from './field-codes'
+import { GoBackExtension } from './word-keys'
+import { NumberRefsExtension } from './number-refs'
+import type { SeqRenumber } from './field-results'
+import { TableFormulaExtension } from './table-formula'
+import { MergePreviewExtension } from './merge-preview'
 import { FormattingMarksExtension } from './formatting-marks'
+import { TableBorderPainterExtension } from './table-border-painter'
+import { TableStyleLayerExtension } from './table-style-apply'
 import { AiQueueAnchorsExtension } from './ai-queue-anchors'
 import { CheckboxToggleExtension } from './checkbox-toggle'
 import { DoubleClickWordExtension } from './dblclick-word'
+import { SpellMarksExtension } from './spell-marks'
+import { SpellIgnoreOnceExtension } from './spell-menu'
 import { OutlineViewExtension } from './outline-view'
+import { HeadingCollapseExtension } from './heading-collapse'
 import { StoryViewExtension } from './story-view'
 import { PageGapNavExtension } from './page-gap-nav'
+import { PromptFocusExtension } from './prompt-focus'
 import { TrailingTableExitExtension } from './trailing-table-exit'
+import { carriedBlock, carriedNoteRef } from './carried-nodes'
 import { moveBlocks } from './move-block'
 import { tablePositionCss, tableWidthCss, type TableWidthInput } from './table-geometry'
 import {
+  acrossAxes,
+  dragAlongAxes,
+  extentShiftPx,
   foldQuarterTurnMargins,
+  handleAxesOf,
   pictureLayerDecls,
+  runPictureCropDecls,
   pictureTransformFns,
   quarterTurnInsetPx,
   quarterTurnMarginCss,
@@ -282,6 +352,11 @@ import {
   pageRelVTarget,
   tableFloatInlineLeftCss,
 } from './anchor-geometry'
+import { pictureParagraphAttrs, type InlineDrawingRun } from './inline-drawing-run'
+
+/** height of one single-spaced line at 8pt and up (Word: 8pt x 1.15 = 12.3px):
+ *  a picture offset by less cannot have a whole line of its paragraph above it */
+const MIN_LINE_ABOVE_PICTURE_PX = 12
 export * from './marks'
 export * from './decoration-extensions'
 
@@ -301,6 +376,13 @@ const anchorAttrs = {
   bookmarks: { default: null as string[] | null },
   /** Word internal bookmarks (_Ref/_Toc…): kept out of the bookmark manager, written back verbatim on paragraph rebuild so cross-references don't break */
   hiddenBookmarks: { default: null as string[] | null },
+  /** names a tracked conversion moved to the converted content: back on this paragraph if the conversion is rejected (never saved) */
+  bookmarksHeld: {
+    default: null as { bookmarks?: string[]; hiddenBookmarks?: string[] } | null,
+    rendered: false,
+  },
+  /** inside an editing permission range open to everyone: editable while the document is protected read-only (display only, never written back) */
+  permEditable: { default: false },
   /** Endpoints of cross-paragraph comment ranges (only one end in this paragraph); written back on paragraph rebuild to avoid orphan marks */
   commentStarts: { default: null as string[] | null },
   commentEnds: { default: null as string[] | null },
@@ -331,6 +413,12 @@ const anchorAttrs = {
   styleSpaceAfterAuto: { default: null as boolean | null },
   /** w:contextualSpacing on the pPr itself; false = explicit off overriding the style */
   contextualSpacing: { default: null as boolean | null },
+  /** w:suppressAutoHyphens / w:mirrorIndents / w:adjustRightInd on the pPr itself (tri-state) */
+  suppressAutoHyphens: { default: null as boolean | null },
+  mirrorIndents: { default: null as boolean | null },
+  adjustRightInd: { default: null as boolean | null },
+  /** w15:collapsed on the pPr itself (tri-state): the heading opens with its body folded */
+  collapsed: { default: null as boolean | null, rendered: false, keepOnSplit: false },
   /** anchored thin lines drawn over the paragraph (display only, RuleOverlayExtension) */
   ruleOverlays: { default: null as RuleOverlay[] | null, rendered: false, keepOnSplit: false },
   /** pagination flags on the pPr itself (tri-state; null = the style's value shows through) */
@@ -356,6 +444,15 @@ const anchorAttrs = {
   wordWrap: { default: null as boolean | null },
   /** w:overflowPunct; false = a line-end CJK stop never hangs into the margin */
   overflowPunct: { default: null as boolean | null },
+  /** the paragraph's own w:overflowPunct / w:autoSpaceDE / w:autoSpaceDN: what the save writes */
+  overflowPunctDirect: { default: null as boolean | null },
+  wordWrapDirect: { default: null as boolean | null },
+  autoSpaceDE: { default: null as boolean | null },
+  autoSpaceDN: { default: null as boolean | null },
+  /** the paragraph's own w:kinsoku / w:topLinePunct / w:textAlignment (the style chain's are not read) */
+  kinsoku: { default: null as boolean | null },
+  topLinePunct: { default: null as boolean | null },
+  textAlignment: { default: null as string | null },
   /** paragraph-style chain w:lang w:eastAsia; runs without their own value inherit it */
   eaLang: { default: null as string | null },
   shadingFill: { default: null as string | null },
@@ -363,6 +460,8 @@ const anchorAttrs = {
   shadingDisplay: { default: null as string | null },
   /** explicit w:shd fill=auto: cancels the style's shading (display-only) */
   shadingClear: { default: null as boolean | null },
+  /** JSON {val,color?}: the w:shd pattern behind shadingDisplay */
+  shadingPattern: { default: null as string | null },
   /** sides a direct w:pBdr resets to none: cancels the style-level border (display-only) */
   borderReset: { default: null as string | null },
   /** JSON ParaFrameBox: w:framePr width/height/wrap the paragraph lays out in (display-only) */
@@ -373,9 +472,12 @@ const anchorAttrs = {
   emptyRunFont: { default: null as string | null },
   /** w:sz (half-points) of the paragraph mark; sizes the list marker */
   markSize: { default: null as number | null },
+  /** w:color / w:highlight of the paragraph mark; paint the list marker */
+  markColor: { default: null as string | null },
+  markHighlight: { default: null as string | null },
   /** subset of "tblr": which sides have a single-line border */
   borders: { default: null as string | null },
-  /** JSON per-side {color?,szPt?} for `borders` (w:pBdr declared look) */
+  /** JSON per-side {color?,szPt?,spacePt?,val?} for `borders` (w:pBdr declared look) */
   borderLines: { default: null as string | null },
   /** JSON per-side pt: w:space of reset sides, kept as padding / shading-box widening (display-only) */
   borderPad: { default: null as string | null },
@@ -385,6 +487,8 @@ const anchorAttrs = {
   dropCap: { default: null as string | null },
   /** positioned frame: JSON ParaFrame (w:framePr with a width) */
   frame: { default: null as string | null },
+  /** left | right: the side the body text takes beside a frame placed by w:x (display-only) */
+  frameTextSide: { default: null as string | null },
   /** w:pPr w:textDirection: tbRl | tbRlV | btLr (rendered inside frames) */
   textDirection: { default: null as string | null },
   /** SDT shell: JSON SdtShell (alias, tag, controlType, openXml, closeXml) */
@@ -393,6 +497,7 @@ const anchorAttrs = {
   moveRevision: { default: null as string | null },
   /** JSON {author,date?,id?} when the paragraph has a pPrChange tracked format change */
   pPrChange: { default: null as string | null },
+  pPrResolution: { default: null },
   /** JSON record of a tracked numbering change (w:numPr/w:numberingChange) */
   numberingChange: { default: null as string | null },
   /** JSON record of a tracked section-property change (w:sectPr/w:sectPrChange; trailing:true = the document's final sectPr) */
@@ -458,13 +563,28 @@ export const DocNoteRef = Node.create({
       kind: { default: 'footnote' as 'footnote' | 'endnote' },
       id: { default: '' },
       num: { default: 1 },
+      // the number format the mark was last drawn in (a format change must redraw it)
+      fmt: { default: null as string | null, rendered: false },
+      // w:customMarkFollows text: shown instead of a number, and takes none
+      mark: { default: null as string | null, rendered: false },
       // the marker run's own rPr bytes, so a styled reference survives a save
       // that rebuilds its paragraph (same bargain as the inline image's attr)
       rawRPr: { default: null as string | null, rendered: false },
+      // bookmarks on the mark alone: the target of a NOTEREF cross-reference
+      hiddenBookmarks: { default: null as string[] | null, rendered: false },
     }
   },
   parseHTML() {
-    return [{ tag: 'sup[data-note-ref]' }]
+    return [
+      { tag: 'sup[data-note-ref]' },
+      {
+        // a reference brought in by Insert > File names a note this document was
+        // just given; any other copy of a mark stays the superscript text it pastes as
+        tag: 'sup[data-note-ref]',
+        priority: 60,
+        getAttrs: (el) => carriedNoteRef(el as HTMLElement) ?? false,
+      },
+    ]
   },
   renderHTML({ node }) {
     return [
@@ -476,7 +596,13 @@ export const DocNoteRef = Node.create({
         title: node.attrs.kind === 'footnote' ? t('editorFootnote') : t('editorEndnote'),
       },
       // bare superscript number, matching Word; hover/selection accents live in CSS
-      noteMarkText(node.attrs.kind as 'footnote' | 'endnote', Number(node.attrs.num) || 1),
+      typeof node.attrs.mark === 'string'
+        ? node.attrs.mark
+        : noteMarkText(
+            node.attrs.kind as 'footnote' | 'endnote',
+            Number(node.attrs.num) || 1,
+            node.attrs.fmt as string | null,
+          ),
     ]
   },
 })
@@ -489,22 +615,115 @@ export const DocXeMark = Node.create({
   atom: true,
   selectable: true,
   addAttributes() {
-    return { term: { default: '' } }
+    return {
+      // read back from the data attributes renderHTML writes, so a copy keeps its entry
+      term: {
+        default: '',
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-xe-term') ?? '',
+        rendered: false,
+      },
+      // a table of authorities citation instead of an index entry: the TA field's switches
+      ta: {
+        default: null as string | null,
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-ta'),
+        rendered: false,
+      },
+      // the long citation in formatted pieces (JSON), when the cited text was not plain
+      taRuns: {
+        default: null as string | null,
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-ta-runs'),
+        rendered: false,
+      },
+      // a table of contents entry instead: the TC field's text and switches
+      tc: {
+        default: null as string | null,
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-tc'),
+        rendered: false,
+      },
+      // what follows an index entry's text in its XE field
+      switches: {
+        default: null as string | null,
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-xe-switches'),
+        rendered: false,
+      },
+      // where a link field (INCLUDETEXT, INCLUDEPICTURE, LINK) opens: its instruction
+      linkBegin: {
+        default: null as string | null,
+        parseHTML: (el: HTMLElement) => el.getAttribute('data-link-begin'),
+        rendered: false,
+      },
+      // where the link field opened before it closes
+      linkEnd: {
+        default: false,
+        parseHTML: (el: HTMLElement) => el.hasAttribute('data-link-end'),
+        rendered: false,
+      },
+      locked: {
+        default: false,
+        parseHTML: (el: HTMLElement) => el.hasAttribute('data-link-locked'),
+        rendered: false,
+      },
+    }
   },
   parseHTML() {
     return [{ tag: 'span[data-xe-term]' }]
   },
+  addProseMirrorPlugins() {
+    return [linkMarkPairing()]
+  },
   renderHTML({ node }) {
+    const ta = node.attrs.ta as string | null
+    const tc = node.attrs.tc as string | null
+    const linkBegin = node.attrs.linkBegin as string | null
+    if (linkBegin !== null || node.attrs.linkEnd)
+      return [
+        'span',
+        {
+          'data-xe-term': '',
+          ...(linkBegin !== null
+            ? { 'data-link-begin': linkBegin, 'data-link-code': `{ ${linkBegin.trim()}` }
+            : { 'data-link-end': '', 'data-link-code': '}' }),
+          ...(node.attrs.locked ? { 'data-link-locked': '' } : {}),
+          class: 'doc-xe-mark doc-link-mark',
+        },
+      ]
     return [
       'span',
       {
         'data-xe-term': String(node.attrs.term),
-        class: 'doc-xe-mark',
-        title: t('editorIndexEntry', { term: String(node.attrs.term) }),
+        ...(ta ? { 'data-ta': ta } : {}),
+        ...(ta && node.attrs.taRuns ? { 'data-ta-runs': String(node.attrs.taRuns) } : {}),
+        ...(tc ? { 'data-tc': tc } : {}),
+        ...(node.attrs.switches ? { 'data-xe-switches': String(node.attrs.switches) } : {}),
+        class: ta ? 'doc-xe-mark doc-ta-mark' : tc ? 'doc-xe-mark doc-tc-mark' : 'doc-xe-mark',
+        title: ta
+          ? `${t('ribbonMarkCitation')}: ${citationOf(ta).long || citationOf(ta).short}`
+          : tc
+            ? `TC ${tc}`
+            : t('editorIndexEntry', { term: String(node.attrs.term) }),
       },
     ]
   },
 })
+
+/** the underline and strikethrough of the marks on a guide, as a declaration for its base box */
+export function rubyBaseLineCss(marks: readonly PmMark[]): string {
+  const underline = marks.find((m) => m.type.name === 'underline')
+  const lines = [
+    underline && 'underline',
+    marks.some((m) => m.type.name === 'strike') && 'line-through',
+  ].filter(Boolean)
+  if (lines.length === 0) return ''
+  return [
+    `text-decoration-line:${lines.join(' ')}`,
+    ...(underline
+      ? underlineDecls(
+          underline.attrs.line as string | null,
+          underline.attrs.color as string | null,
+        )
+      : []),
+  ].join(';')
+}
 
 /**
  * Phonetic guide (w:ruby): atomic, renders as a native <ruby> element.
@@ -530,11 +749,126 @@ export const DocRuby = Node.create({
     return String(node.attrs.base ?? '')
   },
   renderHTML({ node }) {
+    const align = rubyAlignOf(String(node.attrs.xml ?? ''))
     return [
       'ruby',
-      { 'data-doc-ruby': 'true', class: 'doc-ruby' },
-      String(node.attrs.base),
-      ['rt', {}, String(node.attrs.rt)],
+      {
+        'data-doc-ruby': 'true',
+        class: 'doc-ruby',
+        'data-ruby-align': align ?? undefined,
+      },
+      // flush right is drawn as a grid (ruby-align has no such value): the base is its own box,
+      // which the marks' underline and strikethrough do not reach
+      align === 'right'
+        ? [
+            'span',
+            { class: 'doc-ruby-base', style: rubyBaseLineCss(node.marks) || undefined },
+            String(node.attrs.base),
+          ]
+        : String(node.attrs.base),
+      [
+        'rt',
+        { style: rubyReadingCss(String(node.attrs.xml ?? '')) || undefined },
+        String(node.attrs.rt),
+      ],
+    ]
+  },
+})
+
+/** A MathType field's cached label is display text. Its DOCX XML stays in the model. */
+export const DocMathTypeField = Node.create({
+  name: 'docMathTypeField',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  addAttributes() {
+    // Populate these together from the field XML, including when pasting clipboard HTML.
+    const attr = { default: null, rendered: false, parseHTML: () => null }
+    return {
+      text: { ...attr, default: '' },
+      xml: attr,
+      bookmarks: attr,
+      hiddenBookmarks: attr,
+    }
+  },
+  parseHTML() {
+    return [
+      {
+        tag: 'span[data-doc-mathtype-field]',
+        getAttrs: (el) => {
+          const field = readEquationNumberField(el.getAttribute('data-doc-mathtype-field') ?? '')
+          const xml = field?.mathTypeFieldXml
+          return xml ? { text: field.text, xml, ...bookmarkNamesOf(xml) } : false
+        },
+      },
+    ]
+  },
+  renderText({ node }) {
+    return String(node.attrs.text ?? '')
+  },
+  renderHTML({ node }) {
+    return ['span', { 'data-doc-mathtype-field': node.attrs.xml }, String(node.attrs.text ?? '')]
+  },
+  addProseMirrorPlugins() {
+    return [mathClipboardPlugin(this.editor)]
+  },
+})
+
+/**
+ * Enclosed characters (a character inside a circle, square, triangle or
+ * diamond) and combined characters (two half-size lines in one character's
+ * place): atomic, drawn overlaid the way Word draws the EQ field they are
+ * saved as. `xml` is the field as the file has it; one made here has none.
+ */
+export const DocEqLayout = Node.create({
+  name: 'docEqLayout',
+  inline: true,
+  group: 'inline',
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    // every attr rides the element, so a copy pastes as what it was
+    const onElement = (name: string, attr: string, fallback: string | null) => ({
+      default: fallback,
+      parseHTML: (el: HTMLElement) => el.getAttribute(attr) ?? fallback,
+      renderHTML: (attrs: Record<string, unknown>) =>
+        attrs[name] === null || attrs[name] === '' ? {} : { [attr]: String(attrs[name]) },
+    })
+    return {
+      kind: onElement('kind', 'data-doc-eq-layout', 'enclose'),
+      a: onElement('a', 'data-a', ''),
+      b: onElement('b', 'data-b', ''),
+      style: onElement('style', 'data-fit', null),
+      xml: onElement('xml', 'data-field', ''),
+    }
+  },
+  parseHTML() {
+    return [{ tag: 'span[data-doc-eq-layout]' }]
+  },
+  renderText({ node }) {
+    return eqLayoutText(node.attrs)
+  },
+  renderHTML({ node, HTMLAttributes }) {
+    const { kind, a, b } = node.attrs
+    if (kind === 'combine') {
+      return [
+        'span',
+        { ...HTMLAttributes, class: 'doc-combine-chars' },
+        ['span', {}, String(a)],
+        ['span', {}, String(b)],
+      ]
+    }
+    return [
+      'span',
+      {
+        ...HTMLAttributes,
+        class:
+          'doc-enclose-chars' +
+          (node.attrs.style === 'enlarge' ? ' doc-enclose-enlarge' : '') +
+          (Array.from(String(b)).length > 1 ? ' doc-enclose-two' : ''),
+      },
+      ['span', { class: `doc-enclose-mark ${encloseMarkClass(String(a))}` }, String(a)],
+      ['span', { class: 'doc-enclose-text' }, String(b)],
     ]
   },
 })
@@ -552,11 +886,19 @@ export const DocInlineImage = Node.create({
   addAttributes() {
     return {
       dataUrl: { default: '' },
+      /** the picture as an SVG, drawn instead of the bitmap (see PictureVector) */
+      vector: { default: null as PictureVector | null, rendered: false },
       widthPx: { default: null as number | null },
       heightPx: { default: null as number | null },
       xml: { default: '' },
+      /** alternative text set in this session; null = what the xml carries */
+      altText: { default: null as string | null, rendered: false },
+      /** Word's Link to File: the outside file the picture also names */
+      link: { default: null as string | null, rendered: false },
       /** floating (wp:anchor) picture: wrap kind + anchor offsets (display only) */
       wrap: { default: null as string | null },
+      groupId: { default: null as string | null, rendered: false },
+      groupBox: { default: null as GroupBox | null, rendered: false },
       offsetXEmu: { default: null as number | null },
       offsetYEmu: { default: null as number | null },
       relV: { default: null as string | null },
@@ -571,12 +913,21 @@ export const DocInlineImage = Node.create({
       border: { default: null as { color: string; widthPt: number } | null },
       /** positionV line/center: the picture centers on its anchor line (display only) */
       lineCenterV: { default: false },
-      /** pic a:xfrm rot (deg clockwise) / mirror flips (display only; the xml saves verbatim) */
+      /** pic a:xfrm rot (deg clockwise) / mirror flips; the save writes them where they differ from the xml */
       rotDeg: { default: null as number | null },
       flipH: { default: false },
       flipV: { default: false },
+      /** stacking rank of a floating picture; the save writes it where it differs from zOrderWas, the rank the file gave */
+      zOrder: { default: null as number | null },
+      zOrderWas: { default: null as number | null, rendered: false },
+      /** the file's relativeHeight is a wild value the rank was compressed from */
+      zNormalized: { default: false, rendered: false },
       /** pictures of a picture-only group, bottom first, in fractions of the box (display only) */
       layers: { default: null as PictureLayer[] | null },
+      /** lowered inline image/OLE baseline shift (pt, negative = lowered) so line box expands instead of overlapping */
+      baselineShiftPt: { default: null as number | null },
+      /** original w:position (half-points) stripped from docTextStyle for lowered inline images */
+      positionHalfPoints: { default: null as number | null, rendered: false },
       /** the run's raw <w:rPr> slice, re-emitted before the fragment on save (not rendered) */
       rawRPr: { default: null as string | null, rendered: false },
       /** VML horizontal rule (alone or sharing the paragraph): {colorHex?, thicknessPx?, sizeHalfPoints?, widthPx?, align?}; drawn as a rule on its own line */
@@ -613,13 +964,17 @@ export const DocInlineImage = Node.create({
     }
     // a metafile part is served lazily as bytes: the picture gets a source once
     // the renderer rasterizes it (metafile-images.ts), never as a pre-baked PNG
-    withMetafileSrc(attrs, String(node.attrs.dataUrl))
+    withMetafileSrc(attrs, pictureDisplaySrc(node.attrs.dataUrl, node.attrs.vector))
     attrs.loading = 'lazy'
     attrs.decoding = 'async'
     const w = Number(node.attrs.widthPx)
     const h = Number(node.attrs.heightPx)
     const styles: string[] = []
     if (w > 0) styles.push(`width:${w}px`, h > 0 ? `height:${h}px` : 'height:auto')
+    const shiftPt = node.attrs.baselineShiftPt as number | null
+    if (shiftPt && shiftPt < 0 && !node.attrs.wrap) {
+      styles.push(`vertical-align:${shiftPt}pt`)
+    }
     const ib = node.attrs.border as { color: string; widthPt: number } | null
     if (ib) {
       // picture outline (document data, not chrome)
@@ -628,6 +983,7 @@ export const DocInlineImage = Node.create({
       )
     }
     styles.push(...pictureLayerDecls(node.attrs.layers as PictureLayer[] | null))
+    styles.push(...runPictureCropDecls(node.attrs))
     const xf = pictureTransformFns(node.attrs.rotDeg, node.attrs.flipH, node.attrs.flipV)
     const px = (v: number) => `${v.toFixed(1)}px`
     const wrap = node.attrs.wrap as string | null
@@ -648,6 +1004,11 @@ export const DocInlineImage = Node.create({
       // page-wide picture's static box right would create that same overflow.
       const lx = Math.min(left, 0)
       const ty = Math.min(top, 0)
+      // the bands and ranks of a floating picture block: under the text or over it, by rank within
+      const rank = Number(node.attrs.zOrder ?? 0)
+      styles.push(
+        `z-index:${wrap === 'behind' ? Math.min(-1, -1000 + rank) : Math.max(1, 2 + rank)}`,
+      )
       // page-relative Y in content-area coordinates; pagination re-pins it on
       // the anchor's page. A paragraph-relative offset counts from above the
       // paragraph's spacing-before (Word), which the host's margin-top keeps
@@ -812,8 +1173,14 @@ export const DocInlineImage = Node.create({
         // top; the turned visual (Word's exclusion) starts an inset above it
         margin.top = px(ty)
         // a float excludes its whole margin box: without a shape the lines
-        // above the picture (Word lays them at full width) would shorten too
-        if (ty - qt > 0) styles.push(`shape-outside:inset(${px(ty - qt)} 0 0 0)`)
+        // above the picture (Word lays them at full width) would shorten too.
+        // An offset under one line leaves no line above the picture, and there
+        // the shape does harm: Chromium keeps the float's own first line at
+        // full width once it carries a shape-outside, where Word wraps the
+        // line the picture cuts into (a logo 2px under its anchor line top)
+        if (ty - qt >= MIN_LINE_ABOVE_PICTURE_PX) {
+          styles.push(`shape-outside:inset(${px(ty - qt)} 0 0 0)`)
+        }
         // clampCellImageTops fills --cell-lift once the cell top is measured
         if (ty < 0 && !/layoutInCell="(?:0|false)"/.test(String(node.attrs.xml ?? ''))) {
           margin.top = `calc(${px(ty)} + var(--cell-lift,0px))`
@@ -873,6 +1240,31 @@ export const DocInlineImage = Node.create({
       const dom = document.createElement('span')
       dom.className = INLINE_PIC_CLASS
       dom.appendChild(img)
+      // the picture height for an exact line, which keeps it out of the line box
+      // (styles.css .doc-lh-exact): only an upright picture resting on the
+      // baseline; a turned, raised or lowered one keeps its line box. A picture
+      // with no declared height takes its laid-out height once it has loaded
+      let current = node
+      const syncHeight = () => {
+        const a = current.attrs
+        const flat = !Number(a.rotDeg) && !Number(a.baselineShiftPt) && !a.lineCenterV
+        const h = !flat
+          ? ''
+          : img.offsetHeight > 0
+            ? `${img.offsetHeight}px`
+            : img.style.height.endsWith('px')
+              ? img.style.height
+              : ''
+        if (h) dom.style.setProperty('--doc-pic-h', h)
+        else dom.style.removeProperty('--doc-pic-h')
+      }
+      syncHeight()
+      // a picture that finished loading before the view was attached has no
+      // laid-out height yet: read it on the next frame
+      img.addEventListener('load', () => {
+        if (img.isConnected) syncHeight()
+        else requestAnimationFrame(syncHeight)
+      })
       for (const spec of imageSelectionControlsSpec())
         dom.appendChild(DOMSerializer.renderSpec(document, spec as never).dom)
       return {
@@ -883,6 +1275,8 @@ export const DocInlineImage = Node.create({
           if (fresh.tagName !== 'IMG') return false
           img.className = fresh.className
           img.setAttribute('style', fresh.getAttribute('style') ?? '')
+          current = n
+          syncHeight()
           if (img.getAttribute('src') !== fresh.getAttribute('src'))
             img.setAttribute('src', fresh.getAttribute('src') ?? '')
           return true
@@ -908,25 +1302,46 @@ export const DocInlineMath = Node.create({
   atom: true,
   selectable: true,
   addAttributes() {
-    return {
+    const attrs = {
       omml: { default: '' },
       mathml: { default: '' },
       latex: { default: null as string | null },
       /** flat token strip (word count / AI read fallback) */
       text: { default: '' },
       sizeHalfPoints: { default: null as number | null },
+      /** original <w:object> XML when decoded from a MathType OLE embed (null for native OMML) */
+      oleXml: { default: null as string | null, rendered: false },
+      /** original <w:rPr> XML of the MathType OLE run */
+      oleRawRPr: { default: null as string | null, rendered: false },
+      /** original o:OLEObject ProgID (e.g. "Equation.DSMT4") */
+      oleProgId: { default: null as string | null, rendered: false },
+      /** original w:position (half-points) stripped from docTextStyle for MathType OLE display */
+      olePositionHalfPoints: { default: null as number | null, rendered: false },
       /** came from an m:oMathPara (display equation in a table cell) */
       display: { default: false },
     }
+    // Only the in-process clipboard entry can supply XML or rendering attributes.
+    return Object.fromEntries(
+      Object.entries(attrs).map(([name, attr]) => [name, { ...attr, parseHTML: () => null }]),
+    )
   },
   parseHTML() {
-    return [{ tag: 'span[data-inline-math]' }]
+    return [
+      {
+        tag: 'span[data-inline-math]',
+        getAttrs: (el) => pastedMathAttrs(this.editor, el.getAttribute('data-math-copy')),
+      },
+    ]
   },
   renderText({ node }) {
     return String(node.attrs.text ?? '')
   },
   renderHTML({ node }) {
-    return ['span', inlineMathDomAttrs(node), String(node.attrs.text ?? '')]
+    return [
+      'span',
+      { ...inlineMathDomAttrs(node), 'data-math-copy': copiedMathKey(node) },
+      String(node.attrs.text ?? ''),
+    ]
   },
   addNodeView() {
     return ({ node, getPos }) => {
@@ -942,13 +1357,20 @@ export const DocInlineMath = Node.create({
       }
       render()
       dom.addEventListener('dblclick', () => {
-        // only editor-created formulas carry LaTeX and can be re-edited
         const latex = currentNode.attrs.latex
+        const isMathType = Boolean(currentNode.attrs.oleXml)
+        const omml = String(currentNode.attrs.omml ?? '')
         const pos = (getPos as () => number | undefined)()
-        if (latex && typeof pos === 'number') {
+        if (typeof pos === 'number' && (latex || omml)) {
           window.dispatchEvent(
             new CustomEvent('ai-docs-edit-inline-math', {
-              detail: { pos, latex: String(latex), kind: 'inline' },
+              detail: {
+                pos,
+                latex: latex ? String(latex) : '',
+                kind: 'inline',
+                omml,
+                ...(isMathType ? { isMathType: true } : {}),
+              },
             }),
           )
         }
@@ -968,13 +1390,16 @@ export const DocInlineMath = Node.create({
 
 function inlineMathDomAttrs(node: { attrs: Record<string, unknown> }): Record<string, string> {
   const size = node.attrs.sizeHalfPoints as number | null
+  const isMathType = Boolean(node.attrs.oleXml)
   return {
     'data-inline-math': '1',
     class: node.attrs.display ? 'doc-inline-math doc-inline-math-display' : 'doc-inline-math',
     ...(size ? { style: `font-size:${size / 2}pt` } : {}),
-    title: node.attrs.latex
-      ? t('editorEquationEditHint', { latex: String(node.attrs.latex) })
-      : t('editorEquation'),
+    title: isMathType
+      ? t('appMathTypeEditHint')
+      : node.attrs.latex || node.attrs.omml
+        ? t('editorEquationEditHint', { latex: String(node.attrs.latex ?? node.attrs.text ?? '') })
+        : t('editorEquation'),
   }
 }
 
@@ -1191,9 +1616,25 @@ export const EnterReplacesSelection = Extension.create({
  * swallow Cmd+Enter from the renderer inputs that submit with it (comments
  * panel, prompt modal).
  */
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+
 export const WordEditorShortcuts = Extension.create({
   name: 'wordEditorShortcuts',
   addKeyboardShortcuts() {
+    const insert = (text: string) => this.editor.commands.insertContent(text)
+    // Word for Mac: ⇧⌘- is Subscript and ⌥⇧↑ / ⌥⇧↓ extend the selection, so these sit elsewhere there
+    const WORD_MAC_KEYS = {
+      'Ctrl-Shift-Space': () => insert('\u00a0'),
+      'Mod-Alt-Shift--': () => insert('\u2011'),
+      'Mod-Alt--': () => insert('\u00ad'),
+      'Ctrl-Shift-ArrowUp': () => moveBlocks(this.editor, -1),
+      'Ctrl-Shift-ArrowDown': () => moveBlocks(this.editor, 1),
+    }
+    const WORD_WINDOWS_KEYS = {
+      'Mod-Shift--': () => insert('\u2011'),
+      'Alt-Shift-ArrowUp': () => moveBlocks(this.editor, -1),
+      'Alt-Shift-ArrowDown': () => moveBlocks(this.editor, 1),
+    }
     return {
       // Enter inside a break paragraph: exactly ONE half keeps the break.
       // Word's page break is a character right before the paragraph content,
@@ -1241,13 +1682,11 @@ export const WordEditorShortcuts = Extension.create({
           })
           .run()
       },
+      // U+00A0, U+2011 and U+00AD: the characters Word inserts for these chords
       'Mod-Enter': () => insertPageBreak(this.editor),
       'Mod-Shift-Enter': () => insertColumnBreak(this.editor),
-      // U+00A0 and U+2011: the characters Word inserts for these two chords
-      'Mod-Shift-Space': () => this.editor.commands.insertContent('\u00a0'),
-      'Mod-Shift--': () => this.editor.commands.insertContent('\u2011'),
-      'Alt-Shift-ArrowUp': () => moveBlocks(this.editor, -1),
-      'Alt-Shift-ArrowDown': () => moveBlocks(this.editor, 1),
+      'Mod-Shift-Space': () => insert('\u00a0'),
+      ...(IS_MAC ? WORD_MAC_KEYS : WORD_WINDOWS_KEYS),
     }
   },
 })
@@ -1754,9 +2193,20 @@ function updateLineFactorDecos(
   const touched = touchedTopLevelBlocks(tr)
   if (!touched) return lineFactorDecos(doc, eaOf, asciiOf)
   // streamed tail chunks: mapping the whole set walked every decoration per chunk
-  let set = appendsAtEnd(tr) ? old : old.map(tr.mapping, doc)
+  const set = appendsAtEnd(tr) ? old : old.map(tr.mapping, doc)
+  return refreshLineFactorBlocks(set, doc, touched, eaOf, asciiOf)
+}
+
+function refreshLineFactorBlocks(
+  mapped: DecorationSet,
+  doc: PmNode,
+  offsets: Set<number>,
+  eaOf: EaFamilyOf,
+  asciiOf: AsciiFamilyOf,
+): DecorationSet {
+  let set = mapped
   const decos: Decoration[] = []
-  for (const offset of touched) {
+  for (const offset of offsets) {
     const node = doc.nodeAt(offset)
     if (!node) continue
     const end = offset + node.nodeSize
@@ -1820,16 +2270,16 @@ function pushLineFactorDecos(
     decos.push(Decoration.node(pos + 1 + g.offset, pos + 1 + g.offset + 1, { style: g.style }))
   }
   const para = layoutParaOf(node)
-  // the strut took the runs' declared face: a break run without one is the
-  // inherited face in Word, so its row is that face's line, not the strut's
-  if (breakRows.inherited.length > 0 && paraDeclaredFontFamily(para)) {
+  // the strut took the runs' declared face or size: a break run without one is
+  // the inherited face and size in Word, so its row is that line, not the strut's
+  if (breakRows.inherited.length > 0 && (paraDeclaredFontFamily(para) || strutHalfPoints(para))) {
     for (const off of breakRows.inherited) if (wraps(off)) brLine(off, 'doc-br-line doc-br-inherit')
   }
   if (node.textContent && !isSpaceOnlyParagraph(para)) {
     let cached = lineFactorCache.get(node)
     if (cached === undefined) {
       const perLine = perLineFactors(node, para)
-      const box = textParaLineBox(para, { factor: perLine?.strut })
+      const box = textParaLineBox(para, { factor: perLine?.strut, face: perLine?.face })
       const style = box.styles.join(';')
       const cls = box.classes.length ? box.classes.join(' ') : undefined
       cached = { style, ...(cls ? { cls } : {}), ...(perLine ? { runs: perLine.runs } : {}) }
@@ -1878,6 +2328,7 @@ export const LineFactorExtension = Extension.create({
     const getStorage = () => editor?.storage?.listNumbering as ListNumberingStorage | undefined
     const eaOf: EaFamilyOf = eaFamilyResolver(getStorage)
     const asciiOf = asciiFamilyResolver(getStorage)
+    const held = new HeldBlocks()
     styleFirstLineIndent = (styleId, body) => {
       const st = getStorage()
       const own = styleId ? st?.styles?.get(styleId)?.display?.indentFirstLineTwips : undefined
@@ -1894,12 +2345,20 @@ export const LineFactorExtension = Extension.create({
         state: {
           init: (_config, state) => lineFactorDecos(state.doc, eaOf, asciiOf),
           apply: (tr, old) => {
-            if (tr.getMeta(key)) return lineFactorDecos(tr.doc, eaOf, asciiOf)
+            if (tr.getMeta(key)) {
+              const owed = tr.docChanged ? null : held.take(old, tr.doc)
+              return owed
+                ? refreshLineFactorBlocks(old, tr.doc, owed, eaOf, asciiOf)
+                : lineFactorDecos(tr.doc, eaOf, asciiOf)
+            }
             if (!tr.docChanged) return old
             // inserting pad widgets next to an active IME composition aborts it;
-            // keep the old set mapped and refresh on compositionend
-            if (editor?.view?.composing) return old.map(tr.mapping, tr.doc)
-            return updateLineFactorDecos(old, tr, eaOf, asciiOf)
+            // keep the old set mapped and refresh those blocks on compositionend
+            const composing = !!editor?.view?.composing
+            const next = composing
+              ? old.map(tr.mapping, tr.doc)
+              : updateLineFactorDecos(old, tr, eaOf, asciiOf)
+            return held.carry(old, next, tr, composing)
           },
         },
         props: {
@@ -1923,11 +2382,14 @@ export const LineFactorExtension = Extension.create({
 
 function firstRunFontAscii(node: PmNode): string | null {
   let font: string | null = null
+  let seen = false
   node.descendants((child) => {
-    if (font !== null) return false
+    if (seen) return false
     if (child.isText) {
       const mark = child.marks.find((m) => m.type.name === 'docTextStyle')
-      font = ((mark?.attrs.fontAscii ?? mark?.attrs.font) as string | null) ?? null
+      font = runOwnLatinFace(mark?.attrs ?? {}, child.text ?? '')
+      // a run that declares faces settles it, also when its Latin face is the inherited one
+      seen = font !== null || !!mark?.attrs.font
       return false
     }
     return true
@@ -2150,7 +2612,13 @@ const STRAY_LINE_PROPS = new Set([
   '--doc-grid-pitch',
   'font-size',
 ])
-const STRAY_LINE_CLASSES = new Set(['doc-lh-fixed', 'doc-nosnap', 'sp-auto-b', 'sp-auto-a'])
+const STRAY_LINE_CLASSES = new Set([
+  'doc-lh-fixed',
+  'doc-lh-exact',
+  'doc-nosnap',
+  'sp-auto-b',
+  'sp-auto-a',
+])
 
 function strayLineCss(spec: DomSpec, strayAttrs: Record<string, string>): string {
   const attrs = spec[1] as Record<string, string>
@@ -2378,6 +2846,40 @@ export const RuleOverlayExtension = Extension.create({
   },
 })
 
+/** the numbered paragraphs of the document in order, as the list counters take them */
+export function listItemRefsOf(doc: PmNode): {
+  refs: ListItemRef[]
+  nodes: Array<{ pos: number; node: PmNode }>
+} {
+  const refs: ListItemRef[] = []
+  const nodes: Array<{ pos: number; node: PmNode }> = []
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'docListItem') {
+      const deleted =
+        !!node.attrs.paraMarkDel ||
+        (node.attrs.blockRevision as { kind?: string } | null)?.kind === 'del'
+      refs.push({
+        numId: (node.attrs.numId as string | null) ?? null,
+        ilvl: Number(node.attrs.ilvl) || 0,
+        ...(deleted ? { deleted: true } : {}),
+      })
+      nodes.push({ pos, node })
+      return false
+    }
+    // numbered anchor paragraph of a textbox block: Word keeps it in the
+    // sequence, and its stray line shows the marker
+    const strayList =
+      node.type.name === 'docProtected' ? (node.attrs.strayList as ListItemRef | null) : null
+    if (strayList) {
+      refs.push({ numId: strayList.numId, ilvl: strayList.ilvl })
+      nodes.push({ pos, node })
+      return false
+    }
+    return true
+  })
+  return { refs, nodes }
+}
+
 export const ListNumberingExtension = Extension.create<object, ListNumberingStorage>({
   name: 'listNumbering',
   addStorage() {
@@ -2387,32 +2889,7 @@ export const ListNumberingExtension = Extension.create<object, ListNumberingStor
     const storage = this.storage
     const compute = (doc: PmNode): DecorationSet | null => {
       if (storage.defs.size === 0) return null
-      const refs: ListItemRef[] = []
-      const nodes: Array<{ pos: number; node: PmNode }> = []
-      doc.descendants((node, pos) => {
-        if (node.type.name === 'docListItem') {
-          const deleted =
-            !!node.attrs.paraMarkDel ||
-            (node.attrs.blockRevision as { kind?: string } | null)?.kind === 'del'
-          refs.push({
-            numId: (node.attrs.numId as string | null) ?? null,
-            ilvl: Number(node.attrs.ilvl) || 0,
-            ...(deleted ? { deleted: true } : {}),
-          })
-          nodes.push({ pos, node })
-          return false
-        }
-        // numbered anchor paragraph of a textbox block: Word keeps it in the
-        // sequence, and its stray line shows the marker
-        const strayList =
-          node.type.name === 'docProtected' ? (node.attrs.strayList as ListItemRef | null) : null
-        if (strayList) {
-          refs.push({ numId: strayList.numId, ilvl: strayList.ilvl })
-          nodes.push({ pos, node })
-          return false
-        }
-        return true
-      })
+      const { refs, nodes } = listItemRefsOf(doc)
       if (refs.length === 0) return null
       const markers = computeListMarkerInfos(refs, storage.defs)
       const decos: Decoration[] = []
@@ -2458,7 +2935,7 @@ export const ListNumberingExtension = Extension.create<object, ListNumberingStor
             styles.push(`--li-left:${level.indentLeft / 20}pt`)
           }
           if (nodeAttrs.indentRight == null && level.indentRight !== undefined) {
-            styles.push(`margin-inline-end:${level.indentRight / 20}pt`)
+            styles.push(endIndentDecl(`${level.indentRight / 20}pt`))
           }
           const ownFirst =
             nodeAttrs.indentFirstLine == null ? null : Number(nodeAttrs.indentFirstLine)
@@ -2486,7 +2963,10 @@ export const ListNumberingExtension = Extension.create<object, ListNumberingStor
               (marker.font && markerFaceLifts(marker.font)))
               ? markerFace
               : null)
-          const exact = effectiveLineRule(nodeAttrs, storage) === 'exact'
+          const lineRule = effectiveLineRule(nodeAttrs, storage)
+          const exact = lineRule === 'exact'
+          // an atLeast line is the natural single: the inherited multiple does not reach it
+          const lineMult = lineRule === 'atLeast' ? '1' : 'var(--doc-line-mult,1)'
           if (fallbackFace) {
             styles.push(`--li-marker-font:${SEGOE_SYMBOL_CSS},${cssFontFamily(markerFace!)}`)
           } else if (marker.font) {
@@ -2516,7 +2996,7 @@ export const ListNumberingExtension = Extension.create<object, ListNumberingStor
               // the line multiple adds (m - 1) x the text face's single line
               // on top of the lifted box; it does not scale the lift (Word)
               styles.push(
-                `--li-marker-lh:calc(${linePt}pt + (var(--doc-line-mult,1) - 1) * var(--doc-line-factor,1.2) * ${textPt}pt)`,
+                `--li-marker-lh:calc(${linePt}pt + (${lineMult} - 1) * var(--doc-line-factor,1.2) * ${textPt}pt)`,
                 '--li-marker-va:bottom',
               )
             } else {
@@ -2529,18 +3009,35 @@ export const ListNumberingExtension = Extension.create<object, ListNumberingStor
             // extra ascent only, outside the line multiple (Word); the box stays on the
             // baseline so the growth splits around it but totals the Word value
             styles.push(
-              `--li-marker-lh:calc(var(--doc-line-factor,1.2) * ${textHalf / 2}pt * var(--doc-line-mult,1) + ${extraPt}pt)`,
+              `--li-marker-lh:calc(var(--doc-line-factor,1.2) * ${textHalf / 2}pt * ${lineMult} + ${extraPt}pt)`,
             )
           }
+          // the level's colour, else the mark's own (an explicit auto beats the style colour)
+          const markColor = stray ? null : (nodes[i].node.attrs.markColor as string | null)
           if (level.color) {
             styles.push(
               `--li-marker-color:#${level.color}`,
               `--dk-li-mc:${darkPageColor(level.color)}`,
             )
+          } else if (markColor) {
+            styles.push(`--li-marker-color:${textColorValue(markColor)}`)
+            if (markColor !== 'auto') styles.push(`--dk-li-mc:${darkPageColor(markColor)}`)
+          }
+          const markHighlight = stray ? null : (nodes[i].node.attrs.markHighlight as string | null)
+          if (markHighlight) {
+            const bg = HIGHLIGHT_CSS[markHighlight] ?? markHighlight
+            styles.push(`--li-marker-bg:${bg}`, `--dk-li-mbg:${darkPageColor(bg)}`)
           }
           if (level.bold) styles.push('--li-marker-weight:bold')
           if (level.italic) styles.push('--li-marker-style:italic')
           if (level.suff === 'space' || level.suff === 'nothing') attrs['data-suff'] = level.suff
+          // a numbered heading's own number, for page numbers that carry the chapter
+          const headingLevel = stray
+            ? undefined
+            : storage.styles?.get(String(nodeAttrs.styleId ?? ''))?.headingLevel
+          if (headingLevel && marker.value !== undefined)
+            attrs['data-chapter'] =
+              `${headingLevel}:${formatNumber(marker.value, level.numFmt, level.customFormat)}`
           if (markerClippedByCell(doc, nodes[i].pos, nodeAttrs, level, szHalf ?? 20, storage))
             attrs['data-marker-clip'] = ''
 
@@ -2652,6 +3149,8 @@ export const ListNumberingExtension = Extension.create<object, ListNumberingStor
 })
 
 const tableCellAttrs = {
+  /** the whole cell lies in an editing permission range open to everyone: editable while the document is protected read-only (display only, never written back) */
+  permEditable: { default: false },
   vAlign: { default: null as string | null },
   borders: { default: null as Record<string, unknown> | null },
   rawTcPr: { default: null as string | null },
@@ -2667,10 +3166,14 @@ const tableCellAttrs = {
   textDirection: { default: null as string | null },
   /** w:noWrap (tri-state: null = as parsed) */
   noWrap: { default: null as boolean | null },
-  /** textDirection / cellMar / noWrap were edited: save writes them from the attrs */
+  /** w:tcFitText (tri-state: null = as parsed) */
+  fitText: { default: null as boolean | null },
+  /** textDirection / cellMar / noWrap / fitText were edited: save writes them from the attrs */
   tcPrEdited: { default: false },
   /** w:hideMark (display-only; the bytes round-trip through rawTcPr) */
   hideMark: { default: false },
+  /** the preferred width is measured in percent of the table (w:tcW w:type="pct") */
+  widthPct: { default: false },
   /** inner clip-box height (twips) when the row is hRule="exact" (computed in convert.ts) */
   clipHeightTwips: { default: null as number | null },
   /** display placeholder for the row's w:gridBefore/w:gridAfter columns (borderless, not saved as w:tc) */
@@ -2682,6 +3185,11 @@ const tableCellAttrs = {
   rowspan: { default: 1 },
   colwidth: { default: null as number[] | null },
   fill: { default: null as string | null },
+  /** the table style's shading and lines for this cell under the table's w:tblLook
+   *  (display only, never saved: Word writes the style, not the cells). The
+   *  cell's own fill / borders draw over them */
+  styleFill: { default: null as string | null },
+  styleBorders: { default: null as Record<string, unknown> | null },
   color: { default: null as string | null },
   bold: { default: false },
   align: { default: null as string | null },
@@ -2786,6 +3294,14 @@ export function rowHeightCss(
   return `height:calc(${fixed})`
 }
 
+/** the lines a cell shows: its own on each side, else its table style's (display only) */
+export function cellLines(node: PmNode): Record<string, unknown> | null {
+  const own = node.attrs.borders as Record<string, unknown> | null
+  const style = node.attrs.styleBorders as Record<string, unknown> | null
+  if (!style) return own
+  return own ? { ...style, ...own } : style
+}
+
 function tableCellHtml(node: PmNode): Record<string, string> {
   const attrs: Record<string, string> = {}
   // gap placeholders never save back as w:tc, so typed text would vanish — keep
@@ -2797,10 +3313,13 @@ function tableCellHtml(node: PmNode): Record<string, string> {
   if (node.attrs.colspan > 1) attrs.colspan = String(node.attrs.colspan)
   if (node.attrs.rowspan > 1) attrs.rowspan = String(node.attrs.rowspan)
   if (node.attrs.colwidth) attrs['data-colwidth'] = (node.attrs.colwidth as number[]).join(',')
-  const cellBorders = node.attrs.borders as Record<
-    string,
-    { style: string; szEighths?: number; color?: string }
-  > | null
+  type Line = { style: string; szEighths?: number; color?: string }
+  const ownBorders = node.attrs.borders as Record<string, Line> | null
+  const styleBorders = node.attrs.styleBorders as Record<string, Line> | null
+  // a side of the cell's own wins over the style's
+  const cellBorders =
+    ownBorders || styleBorders ? { ...(styleBorders ?? {}), ...(ownBorders ?? {}) } : null
+  const fill = (node.attrs.fill as string | null) ?? (node.attrs.styleFill as string | null)
   // collapsed line width per vertical side (convert.ts, neighbour-aware): a nil own
   // side still has the neighbour's line inside its box, and the text inset must absorb it
   const collapsedBw = node.attrs.collapsedBw as { l?: number; r?: number } | null
@@ -2841,9 +3360,7 @@ function tableCellHtml(node: PmNode): Record<string, string> {
     // (dark-page.ts). background-color, not the shorthand: jsdom's CSSOM drops a
     // `background` shorthand that shares the attribute with a custom property
     node.attrs.color ? `color:#${node.attrs.color};${dkColor(String(node.attrs.color))}` : '',
-    node.attrs.fill
-      ? `background-color:#${node.attrs.fill};${dkBackground(`#${node.attrs.fill}`)}`
-      : '',
+    fill ? `background-color:#${fill};${dkBackground(`#${fill}`)}` : '',
     node.attrs.align ? `text-align:${node.attrs.align}` : '',
     // a fixed-layout table (w:tblLayout fixed) sets the fallback to normal: Word
     // ignores w:noWrap there and wraps inside the grid column
@@ -2869,10 +3386,11 @@ function tableCellHtml(node: PmNode): Record<string, string> {
   ].filter(Boolean)
   if (styles.length > 0) attrs.style = styles.join(';')
   {
-    const ink = fillInk(node.attrs.fill)
+    const ink = fillInk(fill)
     if (ink) attrs['data-ink'] = ink
   }
   if (node.attrs.hideMark) attrs['data-hide-mark'] = '1'
+  if (node.attrs.fitText) attrs['data-fit-text'] = '1'
   const cellRev = node.attrs.cellRevision as { kind?: string; author?: string } | null
   if (cellRev?.kind) {
     attrs.class = `cell-rev-${cellRev.kind}`
@@ -3061,7 +3579,7 @@ export function tableEdgeBorders(node: PmNode): { left: BorderLine[]; right: Bor
       cells.push({
         start: col,
         end: col + span,
-        borders: cell.attrs.borders as GridCell['borders'],
+        borders: cellLines(cell) as GridCell['borders'],
       })
       col += span
     })
@@ -3215,14 +3733,23 @@ export const DocTable = Node.create({
       tblAutoFitEdited: { default: false },
       /** literal w:tblLayout fixed: declared widths hold, no fit-to-page narrowing */
       tblFixedLayout: { default: false },
+      /** display only (not saved): a pct table drawn fixed at the grid Word saved */
+      tblDrawFixed: { default: false },
       /** explicit dxa w:tblW: a left-aligned table holds its declared width like a fixed layout */
       tblDxaWidth: { default: false },
       /** grid wider than the text column (display-only): w:noWrap cells wrap like Word's */
       tblOverWide: { default: false },
       indentTwips: { default: null as number | null },
+      /** w:tblInd was edited (AutoFit Window resets it): the save writes indentTwips */
+      tblIndentEdited: { default: false },
       tblStyleId: { default: null as string | null },
       tblLook: { default: null as Record<string, boolean> | null },
       tblLookEdited: { default: false },
+      /** the borders are the table style's, not the table's own: drawn, never saved
+       *  (a styled table without w:tblBorders, or one a style was applied to) */
+      bordersFromStyle: { default: false },
+      /** the table's own w:tblStyleRowBandSize (display only; it overrides the style's) */
+      tblRowBandSize: { default: null as number | null },
       /** SDT shell JSON when the table is a content-control member (chrome hit-testing) */
       sdtShell: { default: null as string | null },
       /** RTL table (tblPr w:bidiVisual): columns right to left */
@@ -3258,7 +3785,13 @@ export const DocTable = Node.create({
     // Imported auto-layout tables may carry a display-only expanded width from
     // the fidelity pass. Keep that measured grid until the user explicitly
     // chooses AutoFit Contents (the command clears widthPx).
-    const displayAutoFit = autoFit === 'contents' && node.attrs.widthPx ? 'fixed' : autoFit
+    // A pct table whose grid is Word's saved layout draws fixed at it too, until
+    // the user picks an AutoFit mode
+    const displayAutoFit =
+      (autoFit === 'contents' && node.attrs.widthPx) ||
+      (node.attrs.tblDrawFixed && !node.attrs.tblAutoFitEdited)
+        ? 'fixed'
+        : autoFit
     attrs.class += ` doc-table-autofit-${displayAutoFit}`
     const tblFloated =
       !node.attrs.tblFloatSuppressed &&
@@ -3484,7 +4017,7 @@ export const DocTableRow = Node.create({
     const cellMars: CellMarTwips[] = []
     node.forEach((cell) => {
       if (cell.attrs.gridGap) return
-      cellBorders.push(cell.attrs.borders as Record<string, BorderLine> | null)
+      cellBorders.push(cellLines(cell) as Record<string, BorderLine> | null)
       cellMars.push(cell.attrs.cellMar as CellMarTwips)
     })
     const styles = rowPadVarsCss(cellMars)
@@ -3546,7 +4079,11 @@ export const DocCellBoxes = Node.create({
   atom: true,
   selectable: false,
   addAttributes() {
-    return { boxes: { default: null as TextboxDisplay[] | null } }
+    return {
+      boxes: { default: null as TextboxDisplay[] | null },
+      /** per box: a paragraph of its anchor's drawings alone, which the boxes save from once out of the table */
+      xml: { default: null as (string | null)[] | null, rendered: false },
+    }
   },
   parseHTML() {
     return []
@@ -3593,11 +4130,14 @@ export const DocNestedTable = Node.create({
         if (td) dirty.add(td)
       })
 
-      /** this table's own td elements (excluding deeper nested-table td), ordered like the model's non-vMerge-continue cells */
+      /** this table's own td elements (excluding deeper nested-table td and the
+       *  paginator's page-gap rows), ordered like the model's non-vMerge-continue cells */
       const ownTds = (): HTMLElement[] => {
         const root = dom.querySelector('table')
         if (!root) return []
-        return Array.from(dom.querySelectorAll('td')).filter((td) => td.closest('table') === root)
+        return Array.from(dom.querySelectorAll('td')).filter(
+          (td) => td.closest('table') === root && !td.closest('tr.page-gap'),
+        )
       }
 
       const flatCells = (): TableCell[] => {
@@ -3646,7 +4186,9 @@ export const DocNestedTable = Node.create({
             if (paras.join('\n') === cell.paras.join('\n')) return cell
             changed = true
             const next = { ...cell, paras }
-            delete next.richParas
+            const richParas = retypedCellParas(cell, paras)
+            if (richParas) next.richParas = richParas
+            else delete next.richParas
             return next
           }),
         )
@@ -3667,6 +4209,7 @@ export const DocNestedTable = Node.create({
       dom.addEventListener('focusout', onFocusOut)
       window.addEventListener('ai-docs-commit-tables', commit)
       editor.on('update', applyEditable)
+      const offEditable = onEditableChange(editor, applyEditable)
 
       return {
         dom,
@@ -3689,6 +4232,7 @@ export const DocNestedTable = Node.create({
         destroy: () => {
           window.removeEventListener('ai-docs-commit-tables', commit)
           editor.off('update', applyEditable)
+          offEditable()
         },
       }
     }
@@ -3998,6 +4542,10 @@ export const DocProtected = Node.create({
       blockRevision: { default: null as Record<string, string> | null },
       /** JSON record of a section-break paragraph's tracked w:sectPrChange */
       sectPrChange: { default: null as string | null },
+      /** JSON summary of the tracked-change records inside a passthrough block's original bytes (a deleted field): the editor lists them and resolves them through revisionResolutions */
+      revisionRecords: { default: null as string | null },
+      /** JSON list of accept / reject steps replayed on the block's original bytes at save */
+      revisionResolutions: { default: null as string | null },
       blockType: { default: 'passthrough' },
       /** w:pStyle of field/TOC paragraphs: doc style CSS (spacing/line-height) targets data-style */
       styleId: { default: null as string | null },
@@ -4006,6 +4554,11 @@ export const DocProtected = Node.create({
       label: { default: '' },
       previewText: { default: '' },
       imageDataUrl: { default: null as string | null },
+      /** the picture as an SVG, drawn instead of the bitmap (see PictureVector) */
+      imageVector: { default: null as PictureVector | null, rendered: false },
+      /** a file's in-line picture paragraph: its picture run, for a drop into a line of text */
+      imageDrawingRun: { default: null as InlineDrawingRun | null, rendered: false },
+      imageMetafile: { default: false, rendered: false },
       oleProgId: { default: null as string | null },
       /** display size in CSS px (blockType === 'image'), editable via drag handles */
       imageWidthPx: { default: null as number | null },
@@ -4057,6 +4610,22 @@ export const DocProtected = Node.create({
        * or is inline.
        */
       imageOffsetXEmu: { default: null as number | null },
+      /**
+       * What the offsets measure from, for a shape moved from where it is
+       * drawn: a shape pinned to the paper is drawn at page offsets, and the
+       * save must say so. Null: the column and the paragraph.
+       */
+      imageOffsetFrame: { default: null as OffsetFrame | null, rendered: false },
+      /** the group this object belongs to: its members select and move as one and save as one wpg group */
+      groupId: { default: null as string | null, rendered: false },
+      /** this member's box inside its group, px; measured when grouped and again before a save */
+      groupBox: { default: null as GroupBox | null, rendered: false },
+      /** a child of a group taken apart: the paragraph it saves from, in place of the file's */
+      member: { default: null as GroupMemberSource | null, rendered: false },
+      /** stands for a drawing of the paragraph before it (where Word keeps an ungrouped group's children): no line of its own, saved inside that paragraph */
+      carried: { default: false, rendered: false },
+      /** how far below that paragraph's top it stands: its boxes are drawn that much higher, px */
+      carriedDy: { default: null as number | null, rendered: false },
       /** wp:anchor locked="1": keep the anchor paragraph fixed while dragging */
       imageAnchorLocked: { default: false },
       /** margin-relative wp:align preset (Word position gallery) */
@@ -4069,6 +4638,8 @@ export const DocProtected = Node.create({
       table: { default: null as TableModel | null },
       /** display-only rendering for field passthrough paragraphs */
       fieldDisplay: { default: null as FieldDisplay | null },
+      /** numbers a renumbering gave the block's SEQ fields, written over the file's own on save */
+      seqRenumber: { default: null as SeqRenumber | null, rendered: false },
       /** decorative rule drawing: render as a horizontal line, not a chip */
       decorative: { default: false },
       /** stroke display of a decorative rule; null = default 1px full-width line */
@@ -4089,6 +4660,7 @@ export const DocProtected = Node.create({
       strayStyleId: { default: null as string | null },
       strayIndent: { default: null as StrayIndent | null },
       strayAlign: { default: null as string | null },
+      strayBidi: { default: null as true | null },
       /** numbering reference of the anchor paragraph (ListNumberingExtension counts it and sets --li-marker) */
       strayList: { default: null as ListItemRef | null },
       /** editable OMML leaf tokens; formula structure remains protected */
@@ -4099,6 +4671,8 @@ export const DocProtected = Node.create({
       diagramDisplay: { default: null as DiagramDisplay | null },
       /** self-contained OOXML fragment for editor-created content (new tables) */
       genXml: { default: null as string | null },
+      /** how a block brought in from another file looked on arrival: while it still does, genXml saves as it came */
+      genPristine: { default: null as string | null, rendered: false },
       /** new image awaiting embedding at save time */
       genImage: {
         default: null as { base64: string; mime: string; widthPx: number; heightPx: number } | null,
@@ -4107,6 +4681,10 @@ export const DocProtected = Node.create({
       imageRotDeg: { default: null as number | null },
       imageFlipH: { default: false },
       imageFlipV: { default: false },
+      /** alternative text (wp:docPr descr) */
+      imageAlt: { default: null as string | null, rendered: false },
+      imageLink: { default: null as string | null, rendered: false },
+      linkXml: { default: null as string | null, rendered: false },
       /** picture outline (pic:spPr a:ln solid fill, display-only) */
       imageBorder: { default: null as { color: string; widthPt: number } | null },
       /** replacement bytes for an original image (crop/background removal/replace):
@@ -4147,7 +4725,9 @@ export const DocProtected = Node.create({
     return [
       {
         tag: 'div[data-doc-protected]',
-        getAttrs: (el) => imageAttrsFrom(el as HTMLElement),
+        getAttrs: (el) =>
+          carriedBlock((el as HTMLElement).getAttribute('data-idx')) ??
+          imageAttrsFrom(el as HTMLElement),
       },
       // bare data-URL <img> (our own image-copy clipboard html, or rich
       // sources that inline the bitmap); http images keep going through the
@@ -4192,6 +4772,10 @@ export const DocProtected = Node.create({
       const getNode = () => currentNode
       const pos = getPos as () => number | undefined
       const textboxes = mountTextboxEditors(dom, getNode, pos, editor.view)
+      // display-only boxes; one inside an editable cell is left to the cell's write-back
+      const staticBoxes = Array.from(dom.querySelectorAll<HTMLElement>('.doc-textbox'))
+        .filter((box) => !box.querySelector('.ProseMirror') && !box.closest('td, th'))
+        .map(followStaticHyphenation)
       const table = wireTableEditing(dom, getNode, pos, editor.view)
       const field = wireFieldEditing(dom, getNode, pos, editor.view)
       const formula = wireFormulaEditing(dom, getNode, pos, editor.view)
@@ -4205,11 +4789,13 @@ export const DocProtected = Node.create({
           textboxes ?? table ?? field ?? formula ?? chart,
         ),
         wireFormulaLatexEdit(dom, getNode, pos),
+        observeMathWrap(dom),
         table?.cleanup,
         field?.cleanup,
         formula?.cleanup,
         chart?.cleanup,
         textboxes?.cleanup,
+        ...staticBoxes,
       ]
       return {
         dom,
@@ -4244,7 +4830,9 @@ export const DocProtected = Node.create({
             (event as MouseEvent).detail < 2 &&
             target?.closest?.('.doc-textbox') &&
             !dom.classList.contains('doc-content-editing') &&
-            (currentNode.attrs.textboxes as TextboxDisplay[] | null)?.[0]?.prst
+            ((currentNode.attrs.textboxes as TextboxDisplay[] | null)?.[0]?.prst ||
+              // a picture drawn as a box is grabbed like a picture, whatever stands beside it
+              target.closest('.doc-textbox-picture'))
           ) {
             return false
           }
@@ -4275,6 +4863,7 @@ export const DocProtected = Node.create({
       shapeRotatePlugin(),
       floatingObjectDragPlugin(),
       selectedBoxPlugin(),
+      objectMultiSelectPlugin(floatingObjectUnitAt),
     ]
   },
 })
@@ -4494,9 +5083,26 @@ function protectedDomSpec(node: PmNode): DomSpec {
     'data-idx': docxIndex === null ? '' : String(docxIndex),
     class: `doc-protected doc-protected-${blockType}`,
   }
+  // a block inserted or deleted as a whole (a picture paragraph Word replaced):
+  // the Markup views show or hide it like the text of the change
+  const blockRevision = node.attrs.blockRevision as { kind?: string; author?: string } | null
+  const blockRev = blockRevision?.kind
+  if (blockRev === 'ins' || blockRev === 'del') {
+    attrs['data-block-rev'] = blockRev
+    // the author's ink and the author filter reach it as they reach the text of a change
+    attrs[blockRev === 'del' ? 'data-del-author' : 'data-ins-author'] = String(
+      blockRevision?.author ?? '',
+    )
+  }
   // field/TOC paragraphs keep their paragraph style so document CSS
   // (TOC1 spacing etc.) reaches the wrapper like any styled paragraph
   if (node.attrs.styleId) attrs['data-style'] = String(node.attrs.styleId)
+  // the anchor paragraph's style, for the sibling rules that pair same-style neighbours
+  // (a side-wrapped picture's line is a sibling widget with its own data-style)
+  const lineStyle = (node.attrs.anchorLine as { styleId?: unknown } | null)?.styleId
+  const lineBeside =
+    !node.attrs.invisibleMarker && /-(?:left|right)$/.test(String(node.attrs.imageWrap ?? ''))
+  if (lineStyle && !node.attrs.styleId && !lineBeside) attrs['data-line-style'] = String(lineStyle)
   if (node.attrs.pageBreakBefore) {
     attrs.class += ' page-break-before'
     attrs['data-page-break-label'] = t('editorPageBreak')
@@ -4619,9 +5225,10 @@ function protectedDomSpec(node: PmNode): DomSpec {
           `${attrs.style ? `${attrs.style};` : ''}` +
           'line-height:calc(var(--doc-line-factor,1.2) * 1em * var(--doc-line-mult,1))'
       }
+      if (node.attrs.carried) attrs.class += ' doc-protected-carried'
       // stray text keeps the anchor paragraph's flow line in Word, so the
       // wrapper must not collapse to height 0 (next block would overlap it)
-      if (strayRuns?.length) attrs.class += ' doc-protected-floating-stray'
+      else if (strayRuns?.length) attrs.class += ' doc-protected-floating-stray'
       // Word reserves the anchor paragraph's own (empty) line even when its
       // runs carry only anchored drawings — page-pinned ones too (JP flowchart
       // docs anchor paragraph-relative labels below runs of pinned shapes;
@@ -4664,10 +5271,15 @@ function protectedDomSpec(node: PmNode): DomSpec {
       // the anchor paragraph's own w:ind: a large right indent carves the wrap
       // column beside the box; without it the stray line runs under the box
       const ind = node.attrs.strayIndent as StrayIndent | null
+      // in a bidi paragraph w:ind left is the start (right) side
+      const rtl = node.attrs.strayBidi === true && !listed
+      const [startSide, endSide] = rtl ? ['right', 'left'] : ['left', 'right']
       const indCss = ind
         ? [
-            ind.leftTwips ? `${listed ? '--li-left' : 'margin-left'}:${ind.leftTwips / 20}pt` : '',
-            ind.rightTwips ? `margin-right:${ind.rightTwips / 20}pt` : '',
+            ind.leftTwips
+              ? `${listed ? '--li-left' : `margin-${startSide}`}:${ind.leftTwips / 20}pt`
+              : '',
+            ind.rightTwips ? `margin-${endSide}:${ind.rightTwips / 20}pt` : '',
             ind.firstLineTwips && listed && ind.firstLineTwips < 0
               ? `--li-hang:${-ind.firstLineTwips / 20}pt`
               : ind.firstLineTwips
@@ -4678,7 +5290,14 @@ function protectedDomSpec(node: PmNode): DomSpec {
             .join(';')
         : ''
       const align = node.attrs.strayAlign as string | null
-      const alignCss = align === 'center' || align === 'right' ? `text-align:${align}` : ''
+      const alignCss = [
+        rtl ? 'direction:rtl;unicode-bidi:isolate' : '',
+        align === 'center' || align === 'right' || (rtl && align === 'left')
+          ? `text-align:${align}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(';')
       const line = node.attrs.anchorLine as Record<string, unknown> | null
       let lineCss = line ? strayLineCss(anchorLineSpec(line), strayAttrs) : ''
       // space-after lives on the wrapper: inside the flow-root it cannot
@@ -4697,7 +5316,11 @@ function protectedDomSpec(node: PmNode): DomSpec {
       const strayCss = [lineCss, tab.css, strayStyle, indCss, alignCss].filter(Boolean).join(';')
       if (strayCss) strayAttrs.style = strayCss
       if (node.attrs.strayStyleId) strayAttrs['data-style'] = String(node.attrs.strayStyleId)
-      const stray: DomSpec = ['div', strayAttrs, ...tab.specs]
+      // runs without w:rtl keep left-to-right order inside the bidi line
+      const ltrRuns = rtl && !strayRuns.some((r) => r.cs || r.rtl)
+      const stray: DomSpec = ltrRuns
+        ? ['div', strayAttrs, ['span', { class: 'doc-ltr-runs' }, ...tab.specs]]
+        : ['div', strayAttrs, ...tab.specs]
       // a float shortens only the lines laid out after it
       if (sideBox) children.push(stray)
       else children.unshift(stray)
@@ -5041,7 +5664,7 @@ function protectedDomSpec(node: PmNode): DomSpec {
       loading: 'lazy',
       decoding: 'async',
     }
-    withMetafileSrc(imgAttrs, String(imageDataUrl))
+    withMetafileSrc(imgAttrs, pictureDisplaySrc(imageDataUrl, node.attrs.imageVector))
     const filterCss = pictureFilterCss(node.attrs.imageEffects as ImageEffects | null)
     // a side float capped by the wrapper's max-width scales, never squashes
     const sideFloat = !banded && /-(?:left|right)$/.test(String(imageWrap ?? ''))
@@ -5208,17 +5831,39 @@ function protectedDomSpec(node: PmNode): DomSpec {
           ? { ...field, indentLeftTwips: null, indentRightTwips: null, indentFirstLineTwips: null }
           : field,
       )
+      // on the wrapper, so the style's start indent mirrors with the entry
+      if (field.kind === 'tocLine' && field.bidi)
+        styles.push('direction:rtl', 'unicode-bidi:isolate')
       if (styles.length > 0) attrs.style = styles.join(';')
       return ['div', attrs, spec]
     }
   }
-  if ((formulaDisplay as FormulaDisplay | null)?.tokens?.length) {
+  if (
+    (formulaDisplay as FormulaDisplay | null)?.tokens?.length ||
+    (formulaDisplay as FormulaDisplay | null)?.mathml
+  ) {
     attrs.class += ' doc-protected-formula'
     const formula = formulaDisplay as FormulaDisplay
     if (formula.mathml) attrs.class += ' doc-protected-formula-display'
     const styles: string[] = []
-    if (formula.align)
+    if (formula.mathPara) {
+      attrs['data-math-para'] = formula.jcDefault ? 'default' : 'own'
+      if (formula.jcDefault) {
+        // left is what mathDefaultsCss falls back to
+        if (formula.paraAlign && formula.paraAlign !== 'left') {
+          styles.push(...mathJcVars(formula.paraAlign, true))
+        }
+      } else {
+        styles.push(...mathJcVars(formula.align ?? 'centerGroup'))
+      }
+      styles.push(
+        'text-align:var(--doc-math-jc, center)',
+        'padding-left:var(--doc-math-lm, 0)',
+        'padding-right:var(--doc-math-rm, 0)',
+      )
+    } else if (formula.align) {
       styles.push(`text-align:${formula.align === 'centerGroup' ? 'center' : formula.align}`)
+    }
     styles.push(...effectivePPrCss(formula))
     if (styles.length > 0) attrs.style = styles.join(';')
     return [
@@ -5371,6 +6016,8 @@ export function buildProtectedDom(node: PmNode): HTMLElement {
 export interface ProtectedContentEditor {
   setEditable(editable: boolean): void
   commit(): void
+  /** hands over the switch between object mode and text mode, for a caller that is not a pointer */
+  bindEditing?(setEditing: (editing: boolean) => void): void
 }
 
 const EDITABLE_PROTECTED_SELECTOR =
@@ -5389,6 +6036,8 @@ export function hasTextSelection(): boolean {
   return !!sel && !sel.isCollapsed && sel.toString().trim().length > 0
 }
 
+const TEXT_MODE_KEEPERS = '.modal, .modal-backdrop, .ctx-menu'
+
 /** Object mode (single click) and text mode (drag selection / double click). */
 function wireProtectedInteractionMode(
   dom: HTMLElement,
@@ -5404,10 +6053,22 @@ function wireProtectedInteractionMode(
   /** Objects with an editing island are dragged by their move handle only;
    *  pure read-only objects keep ProseMirror's whole-object drag. */
   const draggableFor = (editing: boolean) => (contentEditor ? !!handle && !editing : true)
-  const selectObject = () => {
+  /** `box`: the pressed drawing of a paragraph that anchors several, which the ribbon then addresses */
+  const selectObject = (box: number | null = null) => {
     const pos = getPos()
     if (typeof pos !== 'number') return
-    view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)))
+    const boxes = view.state.doc.nodeAt(pos)?.attrs.textboxes as unknown[] | null | undefined
+    view.dispatch(
+      box !== null && Array.isArray(boxes) && boxes.length > 1 && box < boxes.length
+        ? selectBoxAt(view.state.tr, pos, box)
+        : view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)),
+    )
+  }
+  let pressedBox: number | null = null
+  const boxIndexAt = (target: HTMLElement): number | null => {
+    const box = target.closest('.doc-textbox')
+    const index = box ? Array.from(dom.querySelectorAll('.doc-textbox')).indexOf(box) : -1
+    return index >= 0 ? index : null
   }
   const restoreDraggable = () => {
     dom.draggable = draggableFor(dom.classList.contains('doc-content-editing'))
@@ -5452,6 +6113,7 @@ function wireProtectedInteractionMode(
     dom.classList.toggle('doc-content-editing', editing)
     dom.draggable = draggableFor(editing)
   }
+  contentEditor?.bindEditing?.(setEditing)
   /** A press that started on the object's text. The browser owns that gesture
    *  until mouseup: selecting the object immediately on mousedown used to
    *  swallow every drag into a whole-object NodeSelection, so copying a few
@@ -5516,6 +6178,7 @@ function wireProtectedInteractionMode(
     if (event.button !== 0) return
     const target = event.target as HTMLElement | null
     if (!target) return
+    pressedBox = boxIndexAt(target)
     if (target.closest('.doc-move-handle')) {
       textPress = false
       setEditing(false)
@@ -5550,7 +6213,7 @@ function wireProtectedInteractionMode(
     // A drag keeps the reader's character selection, but the editor state must
     // be told about it or copy/delete would still act on the whole object.
     if (!hasTextSelection()) {
-      selectObject()
+      selectObject(pressedBox)
       return
     }
     clearSelectionForTextDrag()
@@ -5576,6 +6239,8 @@ function wireProtectedInteractionMode(
     if (
       target instanceof HTMLElement &&
       !dom.contains(target) &&
+      // a dialog or a menu acts on the text being edited: Change in Spelling…, a suggestion
+      !target.closest(TEXT_MODE_KEEPERS) &&
       dom.classList.contains('doc-content-editing')
     ) {
       setEditing(false)
@@ -5613,12 +6278,28 @@ function wireProtectedInteractionMode(
 
 /** split a contenteditable cell back into paragraph strings */
 function tdParas(td: HTMLElement): string[] {
+  // the paginator's page gaps inside the cell (nested-table page turns) are not
+  // cell text: their header/footer strips and own line stay out of innerText
+  const gaps = Array.from(td.querySelectorAll<HTMLElement>('.page-gap'))
+  if (gaps.length === 0) return tdParasOf(td)
+  const prev = gaps.map((g) => g.style.display)
+  gaps.forEach((g) => (g.style.display = 'none'))
+  try {
+    return tdParasOf(td)
+  } finally {
+    gaps.forEach((g, i) => (g.style.display = prev[i]))
+  }
+}
+
+function tdParasOf(td: HTMLElement): string[] {
   // one rendered block per paragraph (below the exact-height / vertical-text
   // wrapper): read them structurally so empty paragraphs survive (innerText
   // drops trailing empty blocks) and NBSP stays document text
   const wrapper = td.children.length === 1 ? td.children[0] : null
   const host = wrapper?.matches('.cell-clip, .cell-vert') ? wrapper : td
-  const blocks = Array.from(host.childNodes)
+  const blocks = Array.from(host.childNodes).filter(
+    (n) => !(n instanceof HTMLElement && n.classList.contains('page-gap')),
+  )
   if (blocks.length > 0 && blocks.every((n) => n instanceof HTMLElement && n.tagName === 'DIV')) {
     return blocks.map((block) => {
       const el = block as HTMLElement
@@ -5741,6 +6422,8 @@ function wireFieldEditing(
       const right = dom.querySelector<HTMLElement>('.doc-toc-page')
       if (left) next.left = protectedText(left)
       if (right) next.right = protectedText(right)
+      // the formatted pieces describe the title before the edit
+      if (next.left !== currentField.left) delete next.leftRuns
     } else {
       const text = dom.querySelector<HTMLElement>('.doc-field-text')
       if (text) next.left = protectedText(text)
@@ -5769,39 +6452,56 @@ function wireFieldEditing(
   }
 }
 
-/** hover button on display formulas whose LaTeX was recovered: full re-edit */
+/** Open the same editor for display equations as for inline math. */
 function wireFormulaLatexEdit(
   dom: HTMLElement,
   getNode: () => PmNode,
   getPos: () => number | undefined,
 ): (() => void) | null {
   const formula = getNode().attrs.formulaDisplay as FormulaDisplay | null
-  if (!formula?.latex) return null
+  const isMathType = Boolean(formula?.oleMathType)
+  if (!formula?.latex && !formula?.omml) return null
   const host = dom.querySelector('.doc-formula-wrap') ?? dom
+  const openModal = (e: Event) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const pos = getPos()
+    const current = getNode().attrs.formulaDisplay as FormulaDisplay | null
+    const currentMathType = Boolean(current?.oleMathType)
+    if (typeof pos === 'number' && current) {
+      window.dispatchEvent(
+        new CustomEvent('ai-docs-edit-inline-math', {
+          detail: {
+            pos,
+            latex: current?.latex ?? '',
+            kind: 'block',
+            omml: current.omml,
+            ...(currentMathType ? { isMathType: true } : {}),
+          },
+        }),
+      )
+    }
+  }
   const button = document.createElement('button')
   button.className = 'doc-formula-edit'
-  button.title = t('editorEditFormulaLatex')
+  button.title = isMathType
+    ? t('appMathTypeEditHint')
+    : formula.latex
+      ? t('editorEditFormulaLatex')
+      : t('editorEdit')
   button.textContent = t('editorEdit')
   button.setAttribute('contenteditable', 'false')
   button.addEventListener('mousedown', (e) => {
     e.preventDefault()
     e.stopPropagation()
   })
-  button.addEventListener('click', (e) => {
-    e.preventDefault()
-    e.stopPropagation()
-    const pos = getPos()
-    const latex = (getNode().attrs.formulaDisplay as FormulaDisplay | null)?.latex
-    if (typeof pos === 'number' && latex) {
-      window.dispatchEvent(
-        new CustomEvent('ai-docs-edit-inline-math', {
-          detail: { pos, latex, kind: 'block' },
-        }),
-      )
-    }
-  })
+  button.addEventListener('click', openModal)
+  if (isMathType) host.addEventListener('dblclick', openModal)
   host.appendChild(button)
-  return () => button.remove()
+  return () => {
+    if (isMathType) host.removeEventListener('dblclick', openModal)
+    button.remove()
+  }
 }
 
 /** Edit OMML leaf tokens while keeping formula structure outside the editor. */
@@ -5812,7 +6512,9 @@ function wireFormulaEditing(
   view: EditorView,
 ): (ProtectedContentEditor & { cleanup(): void }) | null {
   const formula = getNode().attrs.formulaDisplay as FormulaDisplay | null
-  if (!formula?.tokens.length) return null
+  // MathType OLE blocks have <w:object> in originalXml, not <m:t> tokens;
+  // editing goes through the convert-to-native-equation modal instead.
+  if (!formula?.tokens.length || formula.oleMathType) return null
   const targets = Array.from(dom.querySelectorAll<HTMLElement>('.doc-formula-token'))
   if (targets.length !== formula.tokens.length) return null
 
@@ -5837,9 +6539,17 @@ function wireFormulaEditing(
     // re-derive the 2D preview (and, for editor-created formulas, the OOXML
     // to be saved) from the patched OMML source
     const omml = currentFormula.omml ? patchMathTokens(currentFormula.omml, tokens) : undefined
-    const nextFormula: FormulaDisplay = omml
-      ? { tokens, omml, mathml: ommlToMathML(omml) }
-      : { tokens }
+    const nextFormula: FormulaDisplay = {
+      ...currentFormula,
+      ...(omml
+        ? {
+            tokens,
+            omml,
+            mathml: currentFormula.mathml ? ommlToMathML(omml, mathLimits()) : undefined,
+          }
+        : { tokens }),
+      latex: omml ? (ommlToLatex(omml) ?? undefined) : undefined,
+    }
     const attrs: Record<string, unknown> = { ...current.attrs, formulaDisplay: nextFormula }
     if (current.attrs.genXml) {
       attrs.genXml = patchMathTokens(String(current.attrs.genXml), tokens)
@@ -5882,6 +6592,8 @@ function textboxDocJson(box: TextboxDisplay): Record<string, unknown> {
     attrs: {
       styleId: para.styleId ?? null,
       align: para.align ?? null,
+      bidi: para.bidi ?? null,
+      bidiInherited: para.bidiInherited ?? null,
       lineSpacing: para.lineSpacing ?? null,
       lineRule: para.lineRule ?? null,
       lineRawTwips: para.lineRawTwips ?? null,
@@ -5918,6 +6630,8 @@ function subEditorParas(sub: Editor): TextboxPara[] {
     const keys = [
       'styleId',
       'align',
+      'bidi',
+      'bidiInherited',
       'lineSpacing',
       'lineRule',
       'lineRawTwips',
@@ -5956,7 +6670,7 @@ function mountTextboxEditors(
   getPos: () => number | undefined,
   view: EditorView,
 ):
-  | (ProtectedContentEditor & {
+  | (Required<ProtectedContentEditor> & {
       cleanup: () => void
       sync: (boxes: TextboxDisplay[] | null) => void
     })
@@ -6026,7 +6740,7 @@ function mountTextboxEditors(
     el.replaceChildren() // the static spec children are replaced by the live editor
     const sub: Editor = new Editor({
       element: el,
-      extensions: textboxSubExtensions,
+      extensions: textboxEditorExtensions,
       content: textboxDocJson(box),
       editorProps: {
         attributes: { class: 'doc-textbox-editor', spellcheck: 'false' },
@@ -6041,13 +6755,14 @@ function mountTextboxEditors(
     // the static DOM spec, so reapply the shape geometry after mounting.
     el.setAttribute('style', boxStyle(box, el))
     el.classList.toggle('doc-textbox-filled', textboxIsFilled(box))
+    trackUndoNames(sub)
     editors[i] = sub
   })
   if (editors.length === 0) return null
 
   const setEditable = (editable: boolean) => {
     for (const sub of editors) {
-      if (sub && !sub.isDestroyed) sub.setEditable(editable)
+      if (sub && !sub.isDestroyed) sub.setEditable(editable, false)
     }
   }
 
@@ -6056,6 +6771,7 @@ function mountTextboxEditors(
     const model = current.attrs.textboxes as TextboxDisplay[] | null
     if (!model) return
     let changed = false
+    let edit: UndoName | null = null
     const next = model.map((box, i) => {
       const sub = editors[i]
       if (!sub || sub.isDestroyed) return box
@@ -6063,7 +6779,10 @@ function mountTextboxEditors(
       // the sub-editor of a paras:[] ink box always holds one seeded empty
       // paragraph — without text that is still "no content", not an edit, and
       // any measured height is a transient of the emptied text: commit nothing
-      if (box.paras.length === 0 && paras.every((p) => p.runs.every((r) => r.text === ''))) {
+      if (
+        box.paras.length === 0 &&
+        paras.every((p) => p.runs.every((r) => r.text === '' && !r.image))
+      ) {
         return box
       }
       const same =
@@ -6073,15 +6792,20 @@ function mountTextboxEditors(
       const sameHeight = measuredHeight === box.heightPx
       if (same && sameHeight) return box
       changed = true
+      if (!same) edit = undoRedoNames(sub).undo
       return { ...box, paras, heightPx: measuredHeight }
     })
     if (!changed) return
     const pos = getPos()
     if (typeof pos !== 'number') return
     knownBoxes = next
-    view.dispatch(
-      view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, textboxes: next }),
-    )
+    // the step this makes in the document's history is the box's last edit
+    const write = () =>
+      view.dispatch(
+        view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, textboxes: next }),
+      )
+    if (edit) withStepName(edit, write)
+    else write()
   }
 
   /** external model change (undo of a commit, AI edit): re-feed the sub-editors */
@@ -6095,6 +6819,9 @@ function mountTextboxEditors(
       if (el) {
         el.setAttribute('style', boxStyle(box, el))
         el.classList.toggle('doc-textbox-filled', textboxIsFilled(box))
+        for (const vert of TEXTBOX_VERTS)
+          el.classList.toggle(`doc-textbox-${vert.toLowerCase()}`, box.vert === vert)
+        el.classList.toggle('doc-textbox-vert', !!box.vert)
       }
       // corner resize only rewrites the attrs; without refreshing the minimum
       // the next autofit would shrink the box back below the resized height
@@ -6130,8 +6857,15 @@ function mountTextboxEditors(
     commit()
   })
   window.addEventListener('ai-docs-commit-tables', commit)
+  let setEditing: (editing: boolean) => void = () => {}
+  const untrack = editors
+    .filter(Boolean)
+    .map((sub) =>
+      trackTextboxEditor({ editor: sub, commit, setEditing: (editing) => setEditing(editing) }),
+    )
   const cleanup = () => {
     window.removeEventListener('ai-docs-commit-tables', commit)
+    for (const drop of untrack) drop()
     for (const frame of resizeFrames) {
       if (frame !== undefined) cancelAnimationFrame(frame)
     }
@@ -6141,7 +6875,10 @@ function mountTextboxEditors(
       sub.destroy()
     }
   }
-  return { cleanup, sync, setEditable, commit }
+  const bindEditing = (fn: (editing: boolean) => void) => {
+    setEditing = fn
+  }
+  return { cleanup, sync, setEditable, commit, bindEditing }
 }
 
 /** drag the corner handle of a selected image to resize it */
@@ -6212,25 +6949,54 @@ function startRunPictureResize(
   const east = direction.includes('e')
   const north = direction.includes('n')
   const south = direction.includes('s')
-  const sizeAt = (e: MouseEvent) => {
+  const corner = (west || east) && (north || south)
+  const sides = { west, east, north, south }
+  // the handles sit on the box the turned picture covers (genoffice#3091)
+  const axes = handleAxesOf(attrs.rotDeg, 'bounds')
+  const start = { w: startW, h: startH }
+  const frame = acrossAxes(axes, start)
+  const freeSizeAt = (e: MouseEvent) => {
     const dx = (e.clientX - startX) / zoom
     const dy = (e.clientY - startY) / zoom
-    if ((west || east) && (north || south)) {
+    if (corner) {
       const delta =
-        (dx * (west ? -1 : 1) * startW + dy * (north ? -1 : 1) * startH) /
-        Math.max(1, startW * startW + startH * startH)
-      const scale = Math.max(Math.max(12 / startW, 12 / startH), 1 + delta)
-      return { w: startW * scale, h: startH * scale }
+        (dx * (west ? -1 : 1) * frame.w + dy * (north ? -1 : 1) * frame.h) /
+        Math.max(1, frame.w * frame.w + frame.h * frame.h)
+      const scale = Math.max(Math.max(12 / frame.w, 12 / frame.h), 1 + delta)
+      return { w: frame.w * scale, h: frame.h * scale }
     }
-    if (west || east) return { w: Math.max(12, startW + (west ? -dx : dx)), h: startH }
-    return { w: startW, h: Math.max(12, startH + (north ? -dy : dy)) }
+    if (west || east) return { w: Math.max(12, frame.w + (west ? -dx : dx)), h: frame.h }
+    return { w: frame.w, h: Math.max(12, frame.h + (north ? -dy : dy)) }
   }
+  const gridDrag = resizeDragOf(img, zoom, frame, sides, {
+    floats: !!attrs.wrap,
+    locked: corner,
+    min: { w: 12, h: 12 },
+  })
+  const sizeAt = (e: MouseEvent) =>
+    acrossAxes(axes, gridDrag ? snappedResize(img, gridDrag, freeSizeAt(e), e) : freeSizeAt(e))
   const priorStyle = img.getAttribute('style')
+  const overlay = attrs.wrap === 'front' || attrs.wrap === 'behind'
+  const margins = axes.swap && !overlay ? getComputedStyle(img) : null
+  const marginTop = parseFloat(margins?.marginTop ?? '') || 0
+  const marginBottom = parseFloat(margins?.marginBottom ?? '') || 0
+  const marginLeft = parseFloat(margins?.marginLeft ?? '') || 0
+  const marginRight = parseFloat(margins?.marginRight ?? '') || 0
   const onMove = (e: MouseEvent) => {
     const { w, h } = sizeAt(e)
     img.style.width = `${w}px`
     img.style.height = `${h}px`
     img.style.maxWidth = 'none'
+    if (margins) {
+      // the room the line keeps for the turned picture follows the drag
+      const grown = (w - h - (startW - startH)) / 2
+      img.style.marginTop = `${marginTop + grown}px`
+      img.style.marginBottom = `${marginBottom + grown}px`
+      if (!attrs.wrap) {
+        img.style.marginLeft = `${marginLeft - grown}px`
+        img.style.marginRight = `${marginRight - grown}px`
+      }
+    }
     onPreview?.()
   }
   const onUp = (e: MouseEvent) => {
@@ -6246,11 +7012,14 @@ function startRunPictureResize(
       heightPx: Math.max(1, Math.round(h)),
     }
     if (next.widthPx === Math.round(startW) && next.heightPx === Math.round(startH)) return
-    if (node.attrs.wrap && west && node.attrs.offsetXEmu != null) {
-      next.offsetXEmu = Number(node.attrs.offsetXEmu) + Math.round((startW - w) * EMU_PER_PX)
+    const moved = extentShiftPx(axes, sides, start, { w, h })
+    const movedX = Math.round(moved.x * EMU_PER_PX)
+    const movedY = Math.round(moved.y * EMU_PER_PX)
+    if (node.attrs.wrap && movedX && node.attrs.offsetXEmu != null) {
+      next.offsetXEmu = Number(node.attrs.offsetXEmu) + movedX
     }
-    if (node.attrs.wrap && north && node.attrs.offsetYEmu != null) {
-      next.offsetYEmu = Number(node.attrs.offsetYEmu) + Math.round((startH - h) * EMU_PER_PX)
+    if (node.attrs.wrap && movedY && node.attrs.offsetYEmu != null) {
+      next.offsetYEmu = Number(node.attrs.offsetYEmu) + movedY
     }
     // the picture stays selected (handles and the Picture tab) after the resize
     const tr = view.state.tr.setNodeMarkup(pos, undefined, { ...node.attrs, ...next })
@@ -6342,6 +7111,7 @@ function startRunPictureDrag(view: EditorView, event: MouseEvent): boolean {
   view.dispatch(view.state.tr.setSelection(NodeSelection.create(view.state.doc, pos)))
   // preventDefault suppressed the native focus: keyboard follow-ups need it
   view.focus()
+  const follow = objectDragFollower?.(view, pos)
 
   const zoom = canvasZoomOf(img)
   const startX = event.clientX
@@ -6351,27 +7121,39 @@ function startRunPictureDrag(view: EditorView, event: MouseEvent): boolean {
   // the drag translate composes in front of it and it comes back on drop
   const baseTransform = img.style.transform
   let dragging = false
+  const pointer = (e: MouseEvent) => snappedDragPointer(img, { x: startX, y: startY }, startRect, e)
   const onMove = (e: MouseEvent) => {
-    const dx = (e.clientX - startX) / zoom
-    const dy = (e.clientY - startY) / zoom
-    if (!dragging && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
+    // the click threshold is the pointer's own travel, before any snapping
+    if (
+      !dragging &&
+      Math.abs(e.clientX - startX) < 3 * zoom &&
+      Math.abs(e.clientY - startY) < 3 * zoom
+    )
+      return
+    const at = pointer(e)
+    const dx = (at.x - startX) / zoom
+    const dy = (at.y - startY) / zoom
     dragging = true
     document.body.classList.add('docs-run-pic-dragging')
     img.style.transform = `translate(${dx}px, ${dy}px)${baseTransform ? ` ${baseTransform}` : ''}`
+    follow?.move(dx, dy)
   }
   const onUp = (e: MouseEvent) => {
     window.removeEventListener('mousemove', onMove)
     window.removeEventListener('mouseup', onUp)
     img.style.transform = baseTransform
     document.body.classList.remove('docs-run-pic-dragging')
-    if (!dragging) return
     const current = view.state.doc.nodeAt(pos)
-    if (current?.type.name !== 'docInlineImage' || !current.attrs.wrap) return
+    if (!dragging || current?.type.name !== 'docInlineImage' || !current.attrs.wrap) {
+      follow?.drop(pos)
+      return
+    }
     const attrs = current.attrs
-    const dx = (e.clientX - startX) / zoom
-    const dy = (e.clientY - startY) / zoom
-    const dropLeft = startRect.left + (e.clientX - startX)
-    const dropTop = startRect.top + (e.clientY - startY)
+    const at = pointer(e)
+    const dx = (at.x - startX) / zoom
+    const dy = (at.y - startY) / zoom
+    const dropLeft = startRect.left + (at.x - startX)
+    const dropTop = startRect.top + (at.y - startY)
     const wrap = String(attrs.wrap)
     const overlay = wrap === 'front' || wrap === 'behind'
     // a float cannot rise to a page position: once moved it measures from its anchor line
@@ -6406,6 +7188,7 @@ function startRunPictureDrag(view: EditorView, event: MouseEvent): boolean {
     })
     view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, pos)))
     settleDroppedImage(view, pos, dropLeft, dropTop, zoom)
+    follow?.drop(pos)
   }
   window.addEventListener('mousemove', onMove)
   window.addEventListener('mouseup', onUp)
@@ -6551,10 +7334,23 @@ function imageResizePlugin(): Plugin {
             // the resize UI caps at the render cap, but a chart authored wider
             // than it (its extent is honored now) must not snap down mid-drag
             const maxW = isChart ? Math.max(CHART_MAX_WIDTH_PX, chart?.widthPx ?? 0) : Infinity
-            const sizeAt = (e: MouseEvent) => ({
+            const freeSizeAt = (e: MouseEvent) => ({
               w: Math.min(maxW, Math.max(minW, startW + (e.clientX - startX) / zoom)),
               h: lockH ? startH : Math.max(minH, startH + (e.clientY - startY) / zoom),
             })
+            const gridDrag = resizeDragOf(
+              boxEl,
+              zoom,
+              { w: startW, h: startH },
+              { east: true, south: !lockH },
+              { floats: true, min: { w: minW, h: minH } },
+            )
+            const sizeAt = (e: MouseEvent) => {
+              const free = freeSizeAt(e)
+              if (!gridDrag) return free
+              const snapped = snappedResize(boxWrapper, gridDrag, free, e)
+              return { w: Math.min(maxW, snapped.w), h: snapped.h }
+            }
             const onMove = (e: MouseEvent) => {
               const { w, h } = sizeAt(e)
               boxEl.style.width = `${w}px`
@@ -6585,14 +7381,15 @@ function imageResizePlugin(): Plugin {
               const box = (node.attrs.textboxes as TextboxDisplay[] | null)?.[0]
               if (!box) return
               // straight lines keep their zero-height extent: never give them a heightPx
-              const next = lockH
-                ? { ...box, widthPx: Math.round(w) }
-                : {
-                    ...box,
-                    widthPx: Math.round(w),
-                    heightPx: Math.round(h),
-                    minHeightPx: Math.round(h),
-                  }
+              // a dragged side is absolute from here on; one left alone keeps its share of the page
+              const dragged = (px: number, was: number | undefined, rel: RelSize | undefined) => ({
+                px,
+                rel: Math.round(px) === was ? (rel ?? null) : null,
+              })
+              const next = boxWithSize(box, {
+                w: dragged(w, box.widthPx, box.sizeRel?.w),
+                ...(lockH ? {} : { h: dragged(h, box.heightPx, box.sizeRel?.h) }),
+              })
               view.dispatch(
                 view.state.tr.setNodeMarkup(boxPos, undefined, {
                   ...node.attrs,
@@ -6657,33 +7454,57 @@ function imageResizePlugin(): Plugin {
           const north = direction.includes('n')
           const south = direction.includes('s')
 
+          const sides = { west, east, north, south }
+          // the handles of a picture in the flow sit on the box it covers once turned,
+          // those of a cropped one turn with it (genoffice#3091)
+          const axes = handleAxesOf(
+            selectedNode?.attrs.imageRotDeg,
+            cropped ? 'turned' : shiftsInFlow ? 'bounds' : 'extent',
+            { flipH: selectedNode?.attrs.imageFlipH, flipV: selectedNode?.attrs.imageFlipV },
+          )
+          const start = { w: startW, h: startH }
+          const frame = acrossAxes(axes, start)
+
+          const gridDrag = resizeDragOf(imageBox, zoom, frame, sides, {
+            floats: !shiftsInFlow,
+            locked: (west || east) && (north || south),
+            min: { w: 24, h: 24 },
+          })
           const geometryAt = (e: MouseEvent) => {
-            const dx = (e.clientX - startX) / zoom
-            const dy = (e.clientY - startY) / zoom
-            let w = startW
-            let h = startH
+            const { dx, dy } = dragAlongAxes(
+              axes,
+              (e.clientX - startX) / zoom,
+              (e.clientY - startY) / zoom,
+            )
+            let w = frame.w
+            let h = frame.h
             if ((west || east) && (north || south)) {
               // Project the pointer onto the aspect-ratio diagonal. Corner
               // handles keep picture proportions, matching Word's default.
               const sx = west ? -1 : 1
               const sy = north ? -1 : 1
               const delta =
-                (dx * sx * startW + dy * sy * startH) /
-                Math.max(1, startW * startW + startH * startH)
-              const minScale = Math.max(24 / startW, 24 / startH)
+                (dx * sx * frame.w + dy * sy * frame.h) /
+                Math.max(1, frame.w * frame.w + frame.h * frame.h)
+              const minScale = Math.max(24 / frame.w, 24 / frame.h)
               const scale = Math.max(minScale, 1 + delta)
-              w = startW * scale
-              h = startH * scale
+              w = frame.w * scale
+              h = frame.h * scale
             } else if (west || east) {
-              w = Math.max(24, startW + (west ? -dx : dx))
+              w = Math.max(24, frame.w + (west ? -dx : dx))
             } else if (north || south) {
-              h = Math.max(24, startH + (north ? -dy : dy))
+              h = Math.max(24, frame.h + (north ? -dy : dy))
             }
+            if (gridDrag) ({ w, h } = snappedResize(wrapper, gridDrag, { w, h }, e))
+            const size = acrossAxes(axes, { w, h })
+            const moved = extentShiftPx(axes, sides, start, size)
             return {
-              w,
-              h,
-              shiftX: west ? startW - w : 0,
-              shiftY: north ? startH - h : 0,
+              frameW: w,
+              frameH: h,
+              w: size.w,
+              h: size.h,
+              shiftX: axes.swap ? (west ? frame.w - w : 0) : moved.x,
+              shiftY: axes.swap ? (north ? frame.h - h : 0) : moved.y,
             }
           }
 
@@ -6694,9 +7515,9 @@ function imageResizePlugin(): Plugin {
             else img.setAttribute('style', priorImgStyle)
           }
           const onMove = (e: MouseEvent) => {
-            const { w, h, shiftX, shiftY } = geometryAt(e)
-            imageBox.style.width = `${w}px`
-            imageBox.style.height = `${h}px`
+            const { frameW, frameH, w, h, shiftX, shiftY } = geometryAt(e)
+            imageBox.style.width = `${axes.swap ? frameW : w}px`
+            imageBox.style.height = `${axes.swap ? frameH : h}px`
             if (pxLeft !== null) imageBox.style.left = `${pxLeft + shiftX}px`
             else if (west && shiftsInFlow) imageBox.style.left = `${shiftX}px`
             if (pxTop !== null) imageBox.style.top = `${pxTop + shiftY}px`
@@ -6711,6 +7532,7 @@ function imageResizePlugin(): Plugin {
             } else {
               img.style.width = `${w}px`
               img.style.height = `${h}px`
+              if (axes.swap) img.style.margin = `${(w - h) / 2}px ${(h - w) / 2}px`
             }
           }
           const onUp = (e: MouseEvent) => {
@@ -6734,13 +7556,14 @@ function imageResizePlugin(): Plugin {
               imageWidthPx: w,
               imageHeightPx: h,
             }
-            if (west && node.attrs.imageOffsetXEmu != null) {
-              attrs.imageOffsetXEmu =
-                Number(node.attrs.imageOffsetXEmu) + Math.round((startW - w) * EMU_PER_PX)
+            const moved = extentShiftPx(axes, sides, start, { w, h })
+            const movedX = Math.round(moved.x * EMU_PER_PX)
+            const movedY = Math.round(moved.y * EMU_PER_PX)
+            if (movedX && node.attrs.imageOffsetXEmu != null) {
+              attrs.imageOffsetXEmu = Number(node.attrs.imageOffsetXEmu) + movedX
             }
-            if (north && node.attrs.imageOffsetYEmu != null) {
-              attrs.imageOffsetYEmu =
-                Number(node.attrs.imageOffsetYEmu) + Math.round((startH - h) * EMU_PER_PX)
+            if (movedY && node.attrs.imageOffsetYEmu != null) {
+              attrs.imageOffsetYEmu = Number(node.attrs.imageOffsetYEmu) + movedY
             }
             view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, attrs))
           }
@@ -7141,6 +7964,389 @@ function settleDroppedImage(
   view.dispatch(tr.setSelection(NodeSelection.create(tr.doc, pos)))
 }
 
+/**
+ * Called when a press lands on a floating object. What it returns hears every
+ * move of the drag and, once the press is over (a drop, or a plain click), the
+ * object's position. The other selected objects follow a drag through it.
+ */
+export interface ObjectDragFollow {
+  /** the pointer is (dx, dy) document px from where the press landed */
+  move: (dx: number, dy: number) => void
+  drop: (droppedAt: number) => void
+}
+type ObjectDragFollower = (view: EditorView, pos: number) => ObjectDragFollow
+let objectDragFollower: ObjectDragFollower | null = null
+export function setObjectDragFollower(follower: ObjectDragFollower | null): void {
+  objectDragFollower = follower
+}
+
+type SharedDrawingDrag = (view: EditorView, event: MouseEvent) => boolean
+let sharedDrawingDrag: SharedDrawingDrag | null = null
+export function setSharedDrawingDrag(drag: SharedDrawingDrag | null): void {
+  sharedDrawingDrag = drag
+}
+
+/**
+ * The picture, shape or text box a press landed on, behind-text ones
+ * included: its node, and which of the node's boxes when it is one.
+ */
+export function floatingObjectUnitAt(view: EditorView, event: MouseEvent): ObjectUnit | null {
+  const run = runPictureAtEvent(view, event.target, event.clientX, event.clientY)
+  if (run) return { pos: run.pos, box: null }
+  const target = event.target as HTMLElement | null
+  const hit =
+    (target?.closest?.('.doc-textbox, .doc-img-wrap') as HTMLElement | null) ??
+    findFloatImageAt(event.clientX, event.clientY) ??
+    findBehindBoxAt(event.clientX, event.clientY)
+  const wrapper = hit?.closest('.doc-protected')
+  if (!wrapper || !view.dom.contains(wrapper)) return null
+  let pos: number | null = null
+  view.state.doc.descendants((node, p) => {
+    if (pos !== null) return false
+    if (node.type.name === 'docProtected' && view.nodeDOM(p) === wrapper) pos = p
+    return pos === null
+  })
+  if (pos === null) return null
+  const box = hit!.classList.contains('doc-textbox')
+    ? Array.from(wrapper.querySelectorAll('.doc-textbox')).indexOf(hit!)
+    : -1
+  return { pos, box: box >= 0 ? box : null }
+}
+
+/** a top-level block an in-line picture can be moved next to (client px) */
+export interface InlineMoveBlock {
+  /** document position before the block */
+  pos: number
+  /** document position after it */
+  end: number
+  left: number
+  right: number
+  top: number
+  bottom: number
+}
+
+/**
+ * Where an in-line picture let go at (x, y) goes: before or after the block
+ * under the pointer (its upper or lower half), the nearest block when the
+ * pointer is between blocks or columns. Null when no block was measured.
+ */
+export function inlineMoveTarget(
+  blocks: readonly InlineMoveBlock[],
+  x: number,
+  y: number,
+): { pos: number; block: InlineMoveBlock; after: boolean } | null {
+  let best: InlineMoveBlock | null = null
+  let bestDist = Infinity
+  for (const b of blocks) {
+    const dx = x < b.left ? b.left - x : x > b.right ? x - b.right : 0
+    const dy = y < b.top ? b.top - y : y > b.bottom ? y - b.bottom : 0
+    const dist = Math.hypot(dx, dy)
+    if (dist < bestDist) {
+      best = b
+      bestDist = dist
+    }
+  }
+  if (!best) return null
+  const after = y > (best.top + best.bottom) / 2
+  return { pos: after ? best.end : best.pos, block: best, after }
+}
+
+/** a picture block that can become a picture run of a line: it carries its run, nothing the run cannot draw or does not hold */
+function pictureCanEnterLine(picture: PmNode): boolean {
+  const a = picture.attrs
+  const run = a.imageDrawingRun as InlineDrawingRun | null
+  return (
+    !!run &&
+    !a.imageCrop &&
+    !a.imageReplace &&
+    !a.imageFillRect &&
+    !a.linkXml &&
+    (a.imageAlt ?? null) === run.alt &&
+    (a.imageLink ?? null) === run.link
+  )
+}
+
+/**
+ * The text position nearest the pointer, in any paragraph: where a dragged
+ * In Line with Text picture lands in Word (the nearest position of the text
+ * it belongs to), with the caret box there.
+ * Null when the nearest position is not in a line of text.
+ */
+function nearestTextDrop(
+  view: EditorView,
+  x: number,
+  y: number,
+): { pos: number; left: number; top: number; bottom: number } | null {
+  const hit = view.posAtCoords({ left: x, top: y })
+  if (!hit) return null
+  const $pos = view.state.doc.resolve(hit.pos)
+  if (!$pos.parent.isTextblock) return null
+  const c = view.coordsAtPos(hit.pos)
+  return { pos: hit.pos, left: c.left, top: c.top, bottom: c.bottom }
+}
+
+/**
+ * Drag of an In Line with Text picture, as Word does it: past the click
+ * threshold a faded copy of
+ * the picture follows the pointer and a solid insertion cursor, twice the
+ * caret's width, marks the nearest text position; the drop puts the picture
+ * there, still in line and selected, in one undo step. A picture paragraph
+ * becomes a picture run of that line and leaves its paragraph behind empty,
+ * as Word leaves the paragraph mark. A picture block that cannot sit in a line
+ * (cropped, replaced), or a pointer nearest no line of text, falls back to a
+ * bar at the block boundary under the pointer. A drop on its own place, or on
+ * a tracked-change picture, moves nothing.
+ */
+function startInlinePictureMove(
+  view: EditorView,
+  pos: number,
+  event: MouseEvent,
+  kind: 'block' | 'run',
+  img: HTMLElement | null,
+): void {
+  const startX = event.clientX
+  const startY = event.clientY
+  const picture = view.state.doc.nodeAt(pos)
+  // a recorded move keeps the block whole: the paragraph left behind would hide its deletion
+  const intoText =
+    kind === 'run' || (!!picture && pictureCanEnterLine(picture) && !activeTracking(view.state))
+  let started = false
+  let blocks: InlineMoveBlock[] | null = null
+  let mark: HTMLElement | null = null
+  let ghost: HTMLElement | null = null
+  let target: ReturnType<typeof inlineMoveTarget> = null
+  let textDrop: ReturnType<typeof nearestTextDrop> = null
+  const startRect = img?.getBoundingClientRect() ?? null
+  const measure = (): InlineMoveBlock[] => {
+    if (blocks) return blocks
+    blocks = []
+    view.state.doc.forEach((child, p) => {
+      if (p === pos) return
+      const dom = view.nodeDOM(p)
+      if (!(dom instanceof HTMLElement)) return
+      const r = dom.getBoundingClientRect()
+      if (r.width === 0 && r.height === 0) return
+      blocks!.push({
+        pos: p,
+        end: p + child.nodeSize,
+        left: r.left,
+        right: r.right,
+        top: r.top,
+        bottom: r.bottom,
+      })
+    })
+    return blocks
+  }
+  const markEl = (): HTMLElement => {
+    mark ??= document.createElement('div')
+    // off a drop target the mark is taken out of the page, not dropped
+    if (!mark.isConnected) document.body.appendChild(mark)
+    return mark
+  }
+  const showBar = (t: NonNullable<typeof target>) => {
+    const el = markEl()
+    el.className = 'doc-inline-move-bar'
+    const y = t.after ? t.block.bottom : t.block.top
+    el.style.left = `${t.block.left}px`
+    el.style.width = `${Math.max(0, t.block.right - t.block.left)}px`
+    el.style.top = `${y - 1}px`
+    el.style.height = ''
+  }
+  const showCaret = (d: NonNullable<typeof textDrop>) => {
+    const el = markEl()
+    el.className = 'doc-inline-move-bar doc-inline-move-caret'
+    el.style.left = `${d.left - 1}px`
+    el.style.width = ''
+    el.style.top = `${d.top}px`
+    el.style.height = `${Math.max(1, d.bottom - d.top)}px`
+  }
+  const startGhost = () => {
+    if (!img || !startRect || !(img instanceof HTMLImageElement)) return
+    const g = document.createElement('img')
+    g.src = img.currentSrc || img.src
+    g.className = 'doc-inline-move-ghost'
+    g.style.left = `${startRect.left}px`
+    g.style.top = `${startRect.top}px`
+    g.style.width = `${startRect.width}px`
+    g.style.height = `${startRect.height}px`
+    document.body.appendChild(g)
+    ghost = g
+  }
+  const end = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp, true)
+    mark?.remove()
+    ghost?.remove()
+    document.body.classList.remove('docs-inline-pic-moving', 'docs-inline-pic-copy')
+  }
+  const onMove = (e: MouseEvent) => {
+    // the same 3px click threshold as a floating object's drag
+    if (!started && Math.abs(e.clientX - startX) < 3 && Math.abs(e.clientY - startY) < 3) return
+    if (!started) {
+      started = true
+      document.body.classList.add('docs-inline-pic-moving')
+      startGhost()
+    }
+    if (ghost) ghost.style.transform = `translate(${e.clientX - startX}px, ${e.clientY - startY}px)`
+    document.body.classList.toggle('docs-inline-pic-copy', copyHeld(e))
+    textDrop = intoText ? nearestTextDrop(view, e.clientX, e.clientY) : null
+    // a run picture over itself goes nowhere
+    if (textDrop && kind === 'run' && (textDrop.pos === pos || textDrop.pos === pos + 1))
+      textDrop = null
+    target = textDrop || kind === 'run' ? null : inlineMoveTarget(measure(), e.clientX, e.clientY)
+    if (textDrop) showCaret(textDrop)
+    else if (target) showBar(target)
+    else mark?.remove()
+  }
+  const onUp = (e: MouseEvent) => {
+    end()
+    if (!started && kind === 'run' && isMultiSelectModifier(e)) {
+      // the press was taken from ProseMirror, so its click handlers run from here
+      const at = view.posAtCoords({ left: e.clientX, top: e.clientY })?.pos ?? pos
+      view.someProp('handleClick', (f) => f(view, at, e))
+      return
+    }
+    if (!started || (!target && !textDrop)) return
+    const node = view.state.doc.nodeAt(pos)
+    if (!node) return
+    // a copy lands in a line of text and leaves the picture where it is
+    if (copyHeld(e)) {
+      if (textDrop) void copyPictureInto(view, node, textDrop.pos)
+      return
+    }
+    if (node.attrs.blockRevision) return
+    if (node.marks.some((m) => m.type.name === 'ins' || m.type.name === 'del')) return
+    if (textDrop) {
+      if (kind === 'block') {
+        view.dispatch(pictureIntoLine(view, pos, node, textDrop.pos).scrollIntoView())
+        return
+      }
+      const tr = view.state.tr.delete(pos, pos + node.nodeSize)
+      const at = tr.mapping.map(textDrop.pos)
+      tr.insert(at, node)
+      tr.setSelection(NodeSelection.create(tr.doc, at))
+      view.dispatch(tr.scrollIntoView())
+      return
+    }
+    if (!target) return
+    // dropping right before or after itself leaves it where it is
+    if (target.pos === pos || target.pos === pos + node.nodeSize) return
+    const tr = view.state.tr.delete(pos, pos + node.nodeSize)
+    const at = tr.mapping.map(target.pos)
+    tr.insert(at, node)
+    tr.setSelection(NodeSelection.create(tr.doc, at))
+    view.dispatch(tr.scrollIntoView())
+  }
+  window.addEventListener('mousemove', onMove)
+  // captured: a click is handed on before the multi-select gesture ends on the same release
+  window.addEventListener('mouseup', onUp, true)
+}
+
+/** the modifier that turns a picture drag into a copy: Option on a Mac, Ctrl elsewhere (Word) */
+const copyHeld = (e: MouseEvent): boolean => (IS_MAC ? e.altKey : e.ctrlKey)
+
+/** the picture's bytes as a data URL a new picture can be saved from (PNG, JPEG, GIF) */
+async function pictureDataUrl(src: string): Promise<string | null> {
+  if (/^data:image\/(?:png|jpeg|gif);base64,/.test(src)) return src
+  try {
+    const blob = await (await fetch(src)).blob()
+    if (!/^image\/(?:png|jpeg|gif)$/.test(blob.type)) return null
+    return await new Promise<string | null>((resolve) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null)
+      reader.onerror = () => resolve(null)
+      reader.readAsDataURL(blob)
+    })
+  } catch {
+    return null
+  }
+}
+
+const BLIP_EMBED = /(<a:blip\b[^>]*\br:embed=")[^"]*(")/
+const DOCPR_ID = /(<wp:docPr\b[^>]*?\sid=")[^"]*(")/
+
+/**
+ * A drawing as a second picture of the file: the same XML under a placeholder
+ * the save swaps for a media part and a drawing id of its own. '' when it is
+ * not one embedded picture; the save then draws a plain one from the bytes.
+ */
+function ownDrawingXml(xml: string): string {
+  if ((xml.match(/<pic:pic[\s>]/g) ?? []).length !== 1) return ''
+  if (!BLIP_EMBED.test(xml) || !DOCPR_ID.test(xml)) return ''
+  const token = heldPictureToken()
+  return xml.replace(BLIP_EMBED, `$1${token}$2`).replace(DOCPR_ID, `$1${token}$2`)
+}
+
+/** what a picture paragraph's picture holds, as the attributes of a picture in a line of text */
+function pictureRunAttrs(a: PmNode['attrs']): Record<string, unknown> {
+  const run = a.imageDrawingRun as InlineDrawingRun
+  return {
+    dataUrl: a.imageDataUrl,
+    vector: a.imageVector ?? null,
+    widthPx: a.imageWidthPx,
+    heightPx: a.imageHeightPx,
+    xml: run.xml,
+    rawRPr: run.rawRPr,
+    border: a.imageBorder ?? null,
+    rotDeg: a.imageRotDeg ?? null,
+    flipH: !!a.imageFlipH,
+    flipV: !!a.imageFlipV,
+  }
+}
+
+/**
+ * A copy of the dragged picture dropped into a line of text (Option-drag on a
+ * Mac, Ctrl-drag elsewhere, as in Word): the same picture again, with its
+ * crop, effects, outline, alternative text and link, saved as a picture of its
+ * own (its own drawing id and media part, so the file never holds two drawings
+ * with one id). A picture whose bytes are not PNG, JPEG or GIF is not copied.
+ */
+async function copyPictureInto(view: EditorView, source: PmNode, into: number): Promise<void> {
+  const attrs = source.type.name === 'docProtected' ? pictureRunAttrs(source.attrs) : source.attrs
+  const dataUrl = await pictureDataUrl(String(attrs.dataUrl ?? ''))
+  if (!dataUrl || view.isDestroyed) return
+  const at = Math.min(into, view.state.doc.content.size)
+  if (!view.state.doc.resolve(at).parent.isTextblock) return
+  const copy = view.state.schema.nodes.docInlineImage.create({
+    ...attrs,
+    dataUrl,
+    xml: ownDrawingXml(String(attrs.xml ?? '')),
+    groupId: null,
+    groupBox: null,
+  })
+  const tr = view.state.tr.insert(at, copy)
+  tr.setSelection(NodeSelection.create(tr.doc, at))
+  view.dispatch(tr.scrollIntoView())
+}
+
+/**
+ * The picture paragraph at `pos` moved into a line of text at `into`: its
+ * picture run goes there as an in-line picture (its drawing saved verbatim),
+ * and the paragraph stays behind empty with its own style, alignment, indents
+ * and spacing, its file anchor kept so its paragraph properties save as they
+ * were.
+ */
+export function pictureIntoLine(
+  view: EditorView,
+  pos: number,
+  node: PmNode,
+  into: number,
+): Transaction {
+  const a = node.attrs
+  const { schema } = view.state
+  const image = schema.nodes.docInlineImage.create(pictureRunAttrs(a))
+  const left = schema.nodes.docParagraph.create({
+    docxIndex: a.docxIndex ?? null,
+    styleId: a.styleId ?? null,
+    ...pictureParagraphAttrs(a, !!a.pageBreakBefore),
+  })
+  const tr = view.state.tr.replaceWith(pos, pos + node.nodeSize, left)
+  const at = tr.mapping.map(into)
+  tr.insert(at, image)
+  tr.setSelection(NodeSelection.create(tr.doc, at))
+  return tr
+}
+
 function floatingObjectDragPlugin(): Plugin {
   return new Plugin({
     props: {
@@ -7149,6 +8355,36 @@ function floatingObjectDragPlugin(): Plugin {
           if (event.button !== 0) return false
           const target = event.target as HTMLElement | null
           if (!target) return false
+          // a picture in a line of text: Word's In Line with Text drag
+          const runImg = target.closest?.('img.doc-inline-img') as HTMLImageElement | null
+          if (
+            runImg &&
+            view.editable &&
+            !event.shiftKey &&
+            !document.body.classList.contains('docs-crop-active')
+          ) {
+            let runPos = -1
+            view.state.doc.descendants((node, p) => {
+              if (runPos !== -1) return false
+              if (node.type.name !== 'docInlineImage') return true
+              // the picture renders inside its own span (doc-inline-pic)
+              const dom = view.nodeDOM(p)
+              if (dom === runImg || (dom instanceof HTMLElement && dom.contains(runImg))) runPos = p
+              return runPos === -1
+            })
+            const runNode = runPos === -1 ? null : view.state.doc.nodeAt(runPos)
+            if (runNode && !runNode.attrs.wrap && !runNode.attrs.rule) {
+              event.preventDefault()
+              // a multi-select click keeps the selection it adds to
+              if (!isMultiSelectModifier(event))
+                view.dispatch(
+                  view.state.tr.setSelection(NodeSelection.create(view.state.doc, runPos)),
+                )
+              view.focus()
+              startInlinePictureMove(view, runPos, event, 'run', runImg)
+              return true
+            }
+          }
           // Activate on the move handle of an image block, anywhere on the
           // image body (Word parity: grab the picture itself), or on a
           // textbox/shape body — its text isn't edited in place, so the
@@ -7208,7 +8444,16 @@ function floatingObjectDragPlugin(): Plugin {
           // in a multi-drawing paragraph every box positions by its own anchor
           // offset; the paragraph-level drag below would only rewrite the
           // paragraph offsets without moving the photo: select only
+          // pressed among objects selected with it, a drawing of a shared paragraph moves with them
+          if (sharedDrawingDrag?.(view, event)) return true
           if (isPictureBox && boxes.length > 1) return true
+          // an in-line picture is a character of its paragraph (Word: In Line with
+          // Text): a drag moves it to another place in the text, never off the text
+          if (imgBody && isImage && !handle && !node.attrs.imageWrap) {
+            startInlinePictureMove(view, pos, event, 'block', imgBody.querySelector('img'))
+            return true
+          }
+          const follow = objectDragFollower?.(view, pos)
 
           const zoomEl = document.querySelector('.doc-zoom') as HTMLElement | null
           const zoom = zoomEl ? parseFloat(getComputedStyle(zoomEl).zoom || '1') || 1 : 1
@@ -7248,8 +8493,9 @@ function floatingObjectDragPlugin(): Plugin {
               (parseFloat(pcs.paddingLeft) || 0) -
               (parseFloat(pcs.paddingRight) || 0)
           }
-          const attrX = node.attrs.imageOffsetXEmu
-          const attrY = node.attrs.imageOffsetYEmu
+          const drawn = isTextbox && boxes[0]?.floating ? boxes[0] : undefined
+          const attrX = node.attrs.imageOffsetXEmu ?? drawn?.offsetXEmu
+          const attrY = node.attrs.imageOffsetYEmu ?? drawn?.offsetYEmu
           let startPxX: number
           if (attrX != null) {
             startPxX = Number(attrX) / EMU_PER_PX
@@ -7300,10 +8546,22 @@ function floatingObjectDragPlugin(): Plugin {
           // 3px threshold keeps plain clicks (select, first click of a
           // double-click-to-edit) from nudging the object
           let dragging = false
+          const snapCorner =
+            (isTextbox ? wrapper.querySelector('.doc-textbox') : null)?.getBoundingClientRect() ??
+            startVisualRect
+          const pointer = (e: MouseEvent) =>
+            snappedDragPointer(wrapper, { x: startX, y: startY }, snapCorner, e)
           const onMove = (e: MouseEvent) => {
-            const dx = (e.clientX - startX) / zoom
-            const dy = (e.clientY - startY) / zoom
-            if (!dragging && Math.abs(dx) < 3 && Math.abs(dy) < 3) return
+            // the click threshold is the pointer's own travel, before any snapping
+            if (
+              !dragging &&
+              Math.abs(e.clientX - startX) < 3 * zoom &&
+              Math.abs(e.clientY - startY) < 3 * zoom
+            )
+              return
+            const at = pointer(e)
+            const dx = (at.x - startX) / zoom
+            const dy = (at.y - startY) / zoom
             // measure before the drag transform below touches the layout
             if (!dragging) dropAnchors()
             dragging = true
@@ -7311,9 +8569,10 @@ function floatingObjectDragPlugin(): Plugin {
               visual.style.transform =
                 `translate(${dx}px, ${dy}px)` + (baseTransform ? ` ${baseTransform}` : '')
             }
+            follow?.move(dx, dy)
             if (isImage) {
-              const clientDx = e.clientX - startX
-              const clientDy = e.clientY - startY
+              const clientDx = at.x - startX
+              const clientDy = at.y - startY
               paragraphAnchor = placeAt(
                 startVisualRect.left + clientDx,
                 startVisualRect.top + clientDy,
@@ -7338,17 +8597,21 @@ function floatingObjectDragPlugin(): Plugin {
               delete anchorMarker.dataset.anchorTargetPos
             }
 
-            const dx = (e.clientX - startX) / zoom
-            const dy = (e.clientY - startY) / zoom
+            const at = pointer(e)
+            const dx = (at.x - startX) / zoom
+            const dy = (at.y - startY) / zoom
             // Only commit a real drag (past the threshold)
-            if (!dragging) return
+            if (!dragging) {
+              follow?.drop(pos)
+              return
+            }
 
             // Word allows negative offsets (into the page margin / above the
             // anchor paragraph): no clamping
             const newX = Math.round((startPxX + dx) * EMU_PER_PX)
             // where the picture was let go (client px)
-            const dropLeft = startVisualRect.left + (e.clientX - startX)
-            let dropTop = startVisualRect.top + (e.clientY - startY)
+            const dropLeft = startVisualRect.left + (at.x - startX)
+            let dropTop = startVisualRect.top + (at.y - startY)
             let restDy = dy
             if (isImage) {
               const placed = placeAt(dropLeft, dropTop)
@@ -7362,11 +8625,27 @@ function floatingObjectDragPlugin(): Plugin {
             )
 
             const currentNode = view.state.doc.nodeAt(pos)
-            if (!currentNode) return
+            if (!currentNode) {
+              follow?.drop(pos)
+              return
+            }
             if (isTextbox) {
+              // a floating box is drawn at its own offsets
+              const shown = currentNode.attrs.textboxes as TextboxDisplay[]
+              const byX = newX - Math.round(startPxX * EMU_PER_PX)
+              const byY = newY - Math.round(startPxY * EMU_PER_PX)
               view.dispatch(
                 view.state.tr.setNodeMarkup(pos, undefined, {
                   ...currentNode.attrs,
+                  textboxes: shown.map((box) =>
+                    box.floating
+                      ? {
+                          ...box,
+                          offsetXEmu: (box.offsetXEmu ?? 0) + byX,
+                          offsetYEmu: (box.offsetYEmu ?? 0) + byY,
+                        }
+                      : box,
+                  ),
                   imageWrap:
                     currentNode.attrs.imageWrap && currentNode.attrs.imageWrap !== SHAPE_INLINE_WRAP
                       ? currentNode.attrs.imageWrap
@@ -7377,6 +8656,7 @@ function floatingObjectDragPlugin(): Plugin {
                   imagePosV: null,
                 }),
               )
+              follow?.drop(pos)
             } else {
               // pictures keep their wrap kind, but square/tight/through (and
               // fresh inline conversions) re-pick the wrap side from the drop
@@ -7417,9 +8697,11 @@ function floatingObjectDragPlugin(): Plugin {
                 tr.setSelection(NodeSelection.create(tr.doc, insertPos))
                 view.dispatch(tr)
                 settleDroppedImage(view, insertPos, dropLeft, dropTop, zoom)
+                follow?.drop(insertPos)
               } else {
                 view.dispatch(view.state.tr.setNodeMarkup(pos, undefined, attrs))
                 settleDroppedImage(view, pos, dropLeft, dropTop, zoom)
+                follow?.drop(pos)
               }
             }
           }
@@ -7435,6 +8717,16 @@ function floatingObjectDragPlugin(): Plugin {
 
 export type DomSpec = [string, Record<string, string>, ...unknown[]]
 
+/** right-to-left textbox paragraph: own or inherited w:bidi, else its first strong
+ *  character, as the static box render decides it (para-layout-spec paraRtl) */
+export function textboxParaRtl(node: {
+  attrs: Record<string, unknown>
+  textContent: string
+}): boolean {
+  if (node.attrs.bidi || node.attrs.bidiInherited) return true
+  return firstStrongDir(node.textContent) === 'rtl'
+}
+
 /**
  * Paragraph node for textbox sub-editors. Named docParagraph on purpose so
  * ribbon paragraph commands (updateAttributes('docParagraph', ...)) work
@@ -7448,6 +8740,8 @@ export const TextboxParagraph = Node.create({
     return {
       styleId: { default: null as string | null },
       align: { default: null as string | null },
+      bidi: { default: null as boolean | null },
+      bidiInherited: { default: null as boolean | null },
       lineSpacing: { default: null as number | null },
       lineRule: { default: null as string | null },
       lineRawTwips: { default: null as number | null },
@@ -7483,6 +8777,7 @@ export const TextboxParagraph = Node.create({
     if (node.content.size === 0 && !marker) classes.push('doc-textbox-para-empty')
     if ((lineRule === 'exact' && lineRawTwips) || lineRule === 'atLeast')
       classes.push('doc-lh-fixed')
+    if (lineRule === 'exact' && lineRawTwips) classes.push('doc-lh-exact')
     if (node.attrs.snapToGrid === false) classes.push('doc-nosnap')
     const attrs: Record<string, string> = { class: classes.join(' ') }
     if (node.attrs.styleId) attrs['data-style'] = String(node.attrs.styleId)
@@ -7512,6 +8807,7 @@ export const TextboxParagraph = Node.create({
     const markerTab = marker && !hanging && firstLine <= 0 ? ';--li-tab:36pt' : ''
     const shdBg = (node.attrs.shadingDisplay ?? node.attrs.shadingFill) as string | null
     const styles = [
+      textboxParaRtl(node) ? 'direction:rtl;unicode-bidi:isolate' : '',
       node.attrs.align ? textAlignDecl(String(node.attrs.align)) : '',
       ...fontStyles,
       cssLineHeight(lineRule, lineRawTwips, lineSpacing)
@@ -7635,6 +8931,7 @@ export const TextboxListRenumber = Extension.create({
 /** shared with the main editor: same mark names, so ribbon commands route 1:1 */
 export const textboxSubExtensions = [
   Node.create({ name: 'doc', topNode: true, content: 'block+' }),
+  PromptFocusExtension,
   DocText,
   DocHardBreak,
   TextboxParagraph,
@@ -7664,6 +8961,15 @@ export const textboxSubExtensions = [
   DelMark,
   TextboxListRenumber,
   UndoRedo,
+  HyphenationExtension.configure({ followDocument: true }),
+  SpellIgnoreOnceExtension,
+  GrammarMarksExtension.configure({ textModeOnly: true }),
+]
+
+/** what a text box on the page runs: its own red lines beside the text extensions */
+export const textboxEditorExtensions = [
+  ...textboxSubExtensions,
+  SpellMarksExtension.configure({ box: true }),
 ]
 
 // ---- find & replace highlighting ----
@@ -7671,6 +8977,8 @@ export const textboxSubExtensions = [
 export interface SearchHighlight {
   ranges: Array<{ from: number; to: number }>
   activeIndex: number
+  /** the hits stay marked after the Find panel is gone, until the next click or key in the document */
+  kept?: boolean
 }
 
 /**
@@ -7695,6 +9003,7 @@ export const AutoLinkOnDelimiter = Extension.create({
           handleKeyDown(view, event) {
             if (event.key !== ' ' && event.key !== 'Enter') return false
             if (event.altKey || event.ctrlKey || event.metaKey) return false
+            if (!autocorrectEnabled('hyperlinks')) return false
             const { state } = view
             const { $from, empty } = state.selection
             if (!empty || !view.editable || !$from.parent.isTextblock) return false
@@ -7743,9 +9052,13 @@ const MetafileImageExtension = Extension.create({
   },
 })
 
-export const editorExtensions = [
+const declaredExtensions = [
   StreamingTailGuardExtension,
   MetafileImageExtension,
+  PromptFocusExtension,
+  SectionEditGuardExtension,
+  PermRegionsExtension,
+  AiScopeGuardExtension,
   ScriptFonts,
   DocDocument,
   DocText,
@@ -7753,6 +9066,8 @@ export const editorExtensions = [
   DocNoteRef,
   DocXeMark,
   DocRuby,
+  DocEqLayout,
+  DocMathTypeField,
   DocInlineImage,
   DocInlineMath,
   DocParagraph,
@@ -7775,6 +9090,7 @@ export const editorExtensions = [
   SymMark,
   CtrlCheckboxMark,
   RprChangeMark,
+  RangeBookmarkMark,
   TextStyleMark,
   DocRedaction,
   FormatOffClearExtension,
@@ -7788,6 +9104,9 @@ export const editorExtensions = [
   PendingCommentHighlightExtension,
   ResolvedCommentsExtension,
   FieldCodesExtension,
+  GoBackExtension,
+  TableFormulaExtension,
+  MergePreviewExtension,
   NativeTableSupport,
   // after NativeTableSupport on purpose: its border drags (column resize,
   // row height) preventDefault on their mousedown, so the chain stops before
@@ -7797,17 +9116,25 @@ export const editorExtensions = [
   TrackChangesExtension,
   LineFactorExtension,
   ListNumberingExtension,
+  NumberRefsExtension,
   AnchorLineExtension,
   RuleOverlayExtension,
   PaginationGapsExtension,
+  SectionEndnotesExtension,
   RowFillsExtension,
   FloatVShiftsExtension,
   FloatTableSpacingExtension,
   InactiveSelectionExtension,
+  GrammarMarksExtension,
   AiQueueAnchorsExtension,
   CheckboxToggleExtension,
   DoubleClickWordExtension,
+  TableBorderPainterExtension,
+  TableStyleLayerExtension,
+  SpellIgnoreOnceExtension,
+  SpellMarksExtension,
   OutlineViewExtension,
+  HeadingCollapseExtension,
   PageGapNavExtension,
   TrailingTableExitExtension,
   Gapcursor,
@@ -7817,14 +9144,20 @@ export const editorExtensions = [
   WordSelectAllDelete,
   AutoLinkOnDelimiter,
   AutoCorrectExtension,
+  LanguageDetectExtension,
   WordEditorShortcuts,
   CaretMarksMemory,
   ColumnLayoutExtension,
   WrapObstaclesExtension,
   TabStopExtension,
+  HyphenationExtension,
   JustifyShrinkExtension,
   CjkPunctShrinkExtension,
+  TextAlignmentExtension,
+  CellFitTextExtension,
+  FrameGroupExtension,
   WsRunLineHeightExtension,
+  TrailingSpaceFillExtension,
   DropCapExtension,
   ParaBorderMergeExtension,
   SdtExtension,
@@ -7836,3 +9169,30 @@ export const editorExtensions = [
   AutoDirectionExtension,
   StoryViewExtension,
 ]
+
+/**
+ * A node that writes its own element (renderHTML takes no HTMLAttributes) has
+ * no use for tiptap's default rendering of each declared attribute. Left on,
+ * every node rendered merged all of its attributes into an object nobody
+ * read, copying it once per attribute: 4 s of opening a 380-page document.
+ */
+function withoutDefaultAttributeRendering(extension: AnyExtension): AnyExtension {
+  const render = (extension.config as { renderHTML?: unknown }).renderHTML
+  if (extension.type !== 'node' || typeof render !== 'function') return extension
+  if (String(render).includes('HTMLAttributes')) return extension
+  return (extension as Node).extend({
+    addAttributes() {
+      const declared = (this.parent?.() ?? {}) as Record<string, object>
+      return Object.fromEntries(
+        Object.entries(declared).map(([name, spec]) => [name, { ...spec, rendered: false }]),
+      )
+    },
+  })
+}
+
+/** the list before that change: the test renders with both and compares */
+export const editorExtensionsAsDeclared: AnyExtension[] = declaredExtensions
+
+export const editorExtensions: AnyExtension[] = declaredExtensions.map(
+  withoutDefaultAttributeRendering,
+)

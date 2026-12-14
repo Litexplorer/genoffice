@@ -17,7 +17,7 @@ import type {
   PictureRenderNode,
   GlyphRun,
 } from '@genoffice/pptx-render'
-import { patternGrid } from '@genoffice/pptx-render'
+import { decorationLines, patternGrid, wavePoints } from '@genoffice/pptx-render'
 import { classifyCjkScript } from '../shared/cjk-script'
 
 /**
@@ -620,8 +620,10 @@ export interface ShadowOverlay {
 const shadowOverlayCache = new Map<string, ShadowOverlay | null>()
 
 /** algn anchor → local point of the shape box the perspective transform pivots on ('b' is the OOXML default). */
-function algnPoint(algn: string | undefined, w: number, h: number): [number, number] {
+export function algnPoint(algn: string | undefined, w: number, h: number): [number, number] {
   const a = algn ?? 'b'
+  // 'ctr' is the middle; its letters are not sides
+  if (a === 'ctr') return [w / 2, h / 2]
   const x = a.includes('l') ? 0 : a.includes('r') ? w : w / 2
   const y = a.includes('t') ? 0 : a.includes('b') ? h : h / 2
   return [x, y]
@@ -698,6 +700,31 @@ export function shapeShadowOverlay(
   const built = build()
   shadowOverlayCache.set(key, built)
   return built
+}
+
+/** A run's perspective shadow: the outerShdw transform about the algn point of the run's line box */
+export function runCastShadow(
+  shadow: NonNullable<GlyphRun['shadow']>,
+  widthPx: number,
+  fontSizePx: number,
+): NonNullable<GlyphDraw['castShadow']> {
+  const [ax, ay] = algnPoint(shadow.algn, widthPx, fontSizePx * 1.2)
+  const a = shadow.scaleX ?? 1
+  const b = Math.tan(((shadow.skewYDeg ?? 0) * Math.PI) / 180)
+  const c = Math.tan(((shadow.skewXDeg ?? 0) * Math.PI) / 180)
+  const d = shadow.scaleY ?? 1
+  return {
+    color: normalizeColor(shadow.color),
+    blurPx: shadow.blurPx,
+    matrix: [
+      a,
+      b,
+      c,
+      d,
+      shadow.offsetX + ax - a * ax - c * ay,
+      shadow.offsetY + ay - b * ax - d * ay,
+    ],
+  }
 }
 
 // softEdge feathering: source image + radius → offscreen canvas with edges fading to transparent (cached by url+radius)
@@ -1455,6 +1482,13 @@ export function presetToShapeKind(preset: string | undefined): ShapeKind {
   }
 }
 
+export interface GlyphDecoration {
+  points: number[]
+  stroke: string
+  strokeWidth: number
+  dash?: number[]
+}
+
 /** Absolute positioning of one glyph run as Konva Text (relative to the text box top-left). */
 export interface GlyphDraw {
   text: string
@@ -1466,6 +1500,10 @@ export interface GlyphDraw {
   fill: string
   fontStyle: string // 'bold' | 'italic' | 'bold italic' | 'normal'
   textDecoration: string // 'underline' / 'line-through' space-joined combination, '' = none
+  /** Underline styles, an underline colour or a double strike, as polylines relative to the node origin */
+  decorations?: GlyphDecoration[]
+  /** With decorations: the single-line form, for draws that place each character themselves */
+  plainDecoration?: string
   /** Letter spacing (px/char, may be negative) — layout width already includes it; drawing must feed it to Konva too */
   letterSpacing?: number
   /** Text outline (WordArt): stroke first then fill, so the stroke does not eat into glyph interiors */
@@ -1483,6 +1521,12 @@ export interface GlyphDraw {
   shadowOffsetX?: number
   shadowOffsetY?: number
   shadowEnabled?: boolean
+  /** Perspective shadow: a copy of the run in this colour, under `matrix` about the run's origin */
+  castShadow?: {
+    color: string
+    blurPx: number
+    matrix: [number, number, number, number, number, number]
+  }
   /** WordArt gradient text fill (mapped to Konva's linear-gradient fill over the run box) */
   fillPriority?: 'linear-gradient'
   fillLinearGradientStartPoint?: { x: number; y: number }
@@ -1493,6 +1537,7 @@ export interface GlyphDraw {
   /** WordArt warp transforms (per-character; position is the char center when offsets are set) */
   scaleX?: number
   scaleY?: number
+  skewX?: number
   offsetX?: number
   offsetY?: number
   /** Picture bullet: image data URL drawn in an x/y/imageW/imageH box instead of text */
@@ -1733,6 +1778,9 @@ export function glyphToDraw(run: GlyphRun): GlyphDraw {
   if (effectiveBold) styleParts.push('bold')
   if (run.italic) styleParts.push('italic')
   const family = displayFontFamily(run.fontFamily)
+  // rotated runs keep the node's own single line: the primitives are laid out unrotated
+  const lines = run.rotate90 || run.rotate270 ? [] : decorationLines(run)
+  const drawn = (kind: 'underline' | 'strike') => lines.some((l) => l.kind === kind)
   return {
     text: run.text,
     x: run.x,
@@ -1741,9 +1789,25 @@ export function glyphToDraw(run: GlyphRun): GlyphDraw {
     fontFamily: family,
     fill: normalizeColor(run.color),
     fontStyle: styleParts.join(' ') || 'normal',
-    textDecoration: [run.underline ? 'underline' : '', run.strike ? 'line-through' : '']
+    textDecoration: [
+      run.underline && !drawn('underline') ? 'underline' : '',
+      run.strike && !drawn('strike') ? 'line-through' : '',
+    ]
       .filter(Boolean)
       .join(' '),
+    ...(lines.length
+      ? {
+          plainDecoration: [run.underline ? 'underline' : '', run.strike ? 'line-through' : '']
+            .filter(Boolean)
+            .join(' '),
+          decorations: lines.map((l) => ({
+            points: wavePoints(l),
+            stroke: normalizeColor(l.color ?? run.color),
+            strokeWidth: l.thickness,
+            ...(l.dash ? { dash: l.dash } : {}),
+          })),
+        }
+      : {}),
     ...((run.letterSpacingPx ?? 0) + (run.justifyExtraPx ?? 0)
       ? { letterSpacing: (run.letterSpacingPx ?? 0) + (run.justifyExtraPx ?? 0) }
       : run.kerningOff && !run.rtl
@@ -1761,23 +1825,29 @@ export function glyphToDraw(run: GlyphRun): GlyphDraw {
       : {}),
     ...(run.rtl ? { direction: 'rtl' as const } : {}),
     ...(run.rotate90 ? { rotation: 90 } : run.rotate270 ? { rotation: -90 } : {}),
-    ...(run.shadow
-      ? {
-          shadowColor: normalizeColor(run.shadow.color),
-          shadowBlur: run.shadow.blurPx,
-          shadowOffsetX: run.shadow.offsetX,
-          shadowOffsetY: run.shadow.offsetY,
-          shadowEnabled: true,
-        }
-      : run.glow
+    ...(run.shadow &&
+    (run.shadow.scaleX != null ||
+      run.shadow.scaleY != null ||
+      run.shadow.skewXDeg ||
+      run.shadow.skewYDeg)
+      ? { castShadow: runCastShadow(run.shadow, run.widthPx, run.fontSizePx) }
+      : run.shadow
         ? {
-            shadowColor: normalizeColor(run.glow.color),
-            shadowBlur: run.glow.blurPx,
-            shadowOffsetX: 0,
-            shadowOffsetY: 0,
+            shadowColor: normalizeColor(run.shadow.color),
+            shadowBlur: run.shadow.blurPx,
+            shadowOffsetX: run.shadow.offsetX,
+            shadowOffsetY: run.shadow.offsetY,
             shadowEnabled: true,
           }
-        : {}),
+        : run.glow
+          ? {
+              shadowColor: normalizeColor(run.glow.color),
+              shadowBlur: run.glow.blurPx,
+              shadowOffsetX: 0,
+              shadowOffsetY: 0,
+              shadowEnabled: true,
+            }
+          : {}),
     ...(run.gradient
       ? (() => {
           // Gradient in Text-node-local coords (origin = glyph top-left); 90° = top→bottom
@@ -1805,7 +1875,7 @@ export function glyphToDraw(run: GlyphRun): GlyphDraw {
       ? {
           image: run.image,
           imageW: run.widthPx,
-          imageH: run.ascentPx ?? run.fontSizePx * 0.8,
+          imageH: (run.ascentPx ?? run.fontSizePx * 0.8) + (run.equation?.descentPx ?? 0),
           y: run.baselineY - (run.ascentPx ?? run.fontSizePx * 0.8),
         }
       : {}),

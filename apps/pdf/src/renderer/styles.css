@@ -25,6 +25,10 @@
   /* content-side constants: pages are paper, page overlays sit on paper —
    * these never follow the theme */
   --pdf-paper: #fff;
+  /* night mode is a screen-only inversion of the page, the same in both themes */
+  --pdf-night-paper: #000;
+  --pdf-night-workspace: #1e1e1e;
+  --pdf-night-shadow-page: 0 1px 4px rgb(0 0 0 / 55%);
   --pdf-on-accent: #fff;
   --pdf-select: #c43e1c;
   --pdf-select-glow: rgb(196 62 28 / 90%);
@@ -35,6 +39,9 @@
   --pdf-redaction-stripe-dark: rgba(0, 0, 0, 0.72);
   --pdf-redaction-stripe-light: rgba(58, 58, 58, 0.78);
   --pdf-redaction-border: #d93333;
+  /* "Select region for AI" (genoffice#3161): the dragged region on the page */
+  --pdf-ai-region-border: #2b66ff;
+  --pdf-ai-region-fill: rgb(43 102 255 / 8%);
   --pdf-form-border: rgb(60 120 216 / 55%);
   --pdf-form-bg: rgb(235 243 255 / 55%);
   --pdf-form-text: #222;
@@ -203,7 +210,8 @@ button {
 
 .ribbon {
   flex-shrink: 0;
-  background: var(--chrome-bg);
+  /* Office's grey chrome; the command band sits on it as a raised card */
+  background: var(--ribbon-frame-bg);
   border-bottom: 1px solid var(--border-strong);
   user-select: none;
 }
@@ -311,6 +319,10 @@ button {
      padding, keeping the 80px band and the content area unchanged; Chromium
      paints a thumb only while the row actually overflows. */
   padding-bottom: 1px;
+  margin: 2px 8px 6px;
+  border-radius: 8px;
+  background: var(--chrome-bg);
+  box-shadow: var(--ribbon-card-shadow);
 }
 
 .ribbon-body::-webkit-scrollbar {
@@ -1183,16 +1195,23 @@ button {
 }
 
 /* Night reading: invert only the page bitmap; overlays (markup/form/drawing) are separate in the DOM */
-.pdf-night .pdf-page-content canvas {
+.pdf-night .pdf-page-content canvas,
+.pdf-night .pdf-thumb-box > canvas,
+.pdf-night .pdf-thumb-livepreview {
   filter: invert(1) hue-rotate(180deg);
 }
 
-.pdf-night {
-  background: #1e1e1e;
+.pdf-scroll.pdf-night {
+  background: var(--pdf-night-workspace);
 }
 
 .pdf-night .pdf-page {
-  box-shadow: 0 1px 4px rgb(0 0 0 / 55%);
+  background: var(--pdf-night-paper);
+  box-shadow: var(--pdf-night-shadow-page);
+}
+
+.pdf-night .pdf-thumb-box {
+  background: var(--pdf-night-paper);
 }
 
 .pdf-sign-drop {
@@ -1627,6 +1646,323 @@ button {
   margin: 0;
 }
 
+/* Print dialog: a boxed top band, the options down the left and a preview of
+ * the printed sheets on the right */
+.pdf-print-modal {
+  width: min(880px, calc(100vw - 32px));
+  max-height: calc(100vh - 72px);
+  margin-top: 36px;
+  overflow-y: auto;
+}
+
+.pdf-print-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+  min-width: 0;
+}
+
+.pdf-print-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.pdf-print-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+
+@media (max-width: 760px) {
+  .pdf-print-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pdf-print-column,
+.pdf-print-fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.pdf-print-fieldset {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.pdf-print-fieldset:disabled {
+  opacity: 0.55;
+}
+
+.pdf-print-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.pdf-print-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.pdf-print-grow {
+  flex: 1;
+  min-width: 0;
+}
+
+/* a label of fixed width, its control taking the rest of the row */
+:is(.pdf-print-modal, .pdf-page-setup) .pdf-print-field > span:first-child {
+  flex: none;
+  min-width: 92px;
+}
+
+:is(.pdf-print-modal, .pdf-page-setup) .pdf-print-field > .pdf-modal-input,
+:is(.pdf-print-modal, .pdf-page-setup) .pdf-print-field > select.pdf-modal-input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Two-sided by hand: the prompt to turn the stack over between the passes */
+.pdf-duplex-dialog {
+  width: min(460px, calc(100vw - 32px));
+  margin-top: 120px;
+}
+
+.pdf-duplex-picture {
+  align-self: center;
+  color: var(--text-secondary);
+}
+
+.pdf-duplex-steps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+/* Page Setup, as macOS draws it: the sheet on the left, the fields on the right */
+.pdf-page-setup {
+  width: min(660px, calc(100vw - 32px));
+  margin-top: 120px;
+}
+
+.pdf-page-setup-title {
+  text-align: center;
+}
+
+.pdf-page-setup-body {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .pdf-page-setup-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.pdf-page-setup-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 230px;
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.pdf-page-setup-sheet {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  transition:
+    width 0.15s ease,
+    height 0.15s ease;
+}
+
+.pdf-page-setup-margin {
+  position: absolute;
+  inset: 7px;
+  border: 1px dashed var(--text-secondary);
+}
+
+.pdf-page-setup-sheet-name {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pdf-page-setup-fields .pdf-print-row {
+  gap: 4px 14px;
+}
+
+.pdf-page-setup-fields svg {
+  color: var(--text-secondary);
+}
+
+.pdf-print-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.pdf-print-inline .pdf-modal-input:not(.pdf-print-number) {
+  flex: 1;
+  min-width: 90px;
+}
+
+.pdf-print-push {
+  margin-left: auto;
+}
+
+.pdf-print-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pdf-print-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.pdf-print-number {
+  flex: none;
+  width: 64px;
+}
+
+.pdf-print-unit {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+/* Size / Poster / Multiple / Booklet: four equal buttons, the chosen one pressed */
+.pdf-print-modes {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pdf-print-mode {
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pdf-print-mode:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+.pdf-print-mode.active {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.pdf-print-disclosure {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--text);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.pdf-print-caret {
+  display: inline-block;
+  transition: transform 0.12s ease;
+}
+
+.pdf-print-caret.open {
+  transform: rotate(90deg);
+}
+
+.pdf-print-save {
+  margin-right: auto;
+}
+
+/* The preview: the sheet's paper, the sheet itself, and the way through the sheets */
+.pdf-print-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 430px;
+}
+
+.pdf-print-preview-size,
+.pdf-print-preview-count {
+  font-size: 13px;
+  color: var(--text);
+}
+
+.pdf-print-preview-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 300px;
+  max-width: 100%;
+  height: 320px;
+}
+
+.pdf-print-preview-sheet {
+  max-width: 100%;
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.pdf-print-preview-sheet.grayscale {
+  filter: grayscale(1);
+}
+
+.pdf-print-preview-nav {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.pdf-print-preview-nav input[type='range'] {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.pdf-print-preview-none {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
 /* N-up option buttons fill the row instead of hugging the right edge */
 .pdf-modal-actions.merge-pages-options {
   justify-content: stretch;
@@ -1904,6 +2240,26 @@ button {
   top: 0;
   z-index: 5;
   overflow: visible;
+}
+
+.pdf-ai-region-layer {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 7;
+  overflow: visible;
+}
+
+.pdf-ai-region-layer.active {
+  cursor: crosshair;
+}
+
+.pdf-ai-region-mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1.5px dashed var(--pdf-ai-region-border);
+  background: var(--pdf-ai-region-fill);
+  pointer-events: none;
 }
 
 .pdf-formdesign-layer {
@@ -2189,6 +2545,27 @@ button {
 .pdf-scroll.pdf-drawing .textLayer {
   user-select: none;
   pointer-events: none;
+}
+
+/* Hand tool: a drag scrolls the view instead of selecting text */
+.pdf-scroll.pdf-hand {
+  cursor: grab;
+}
+
+.pdf-scroll.pdf-hand .textLayer,
+.pdf-scroll.pdf-hand .pdf-ocr-layer {
+  user-select: none;
+}
+
+.pdf-scroll.pdf-hand .textLayer span,
+.pdf-scroll.pdf-hand .pdf-ocr-layer span {
+  cursor: inherit;
+}
+
+.pdf-scroll.pdf-panning,
+.pdf-scroll.pdf-panning * {
+  cursor: grabbing !important;
+  user-select: none;
 }
 
 .pdf-draw-shape {
@@ -2552,13 +2929,22 @@ button {
   outline-color: var(--pdf-textblock-ring-hover);
   background: var(--pdf-textblock-hover-bg);
 }
+/* The box picked as an object (first click): a solid selection frame with width
+   handles — its border moves it, the handles resize it, the arrow keys nudge it,
+   Delete removes it, a click inside edits its text */
+.pdf-textblock-box.is-picked {
+  outline: 1px solid var(--object-select);
+  /* Clear of the text, so the handles on this line never cover a glyph */
+  outline-offset: 3px;
+}
 .pdf-textblock-box.is-faded {
   opacity: 0.2;
 }
 
 /* Border grips of the hovered block (WPS-style move): the frame itself is
    pointer-transparent so clicks inside still reach the text layer; only the
-   four edge strips take the pointer and start a drag-to-move */
+   four edge strips take the pointer and start a drag-to-move. The strips lie
+   wholly outside the box, so even a one-glyph table cell stays clickable. */
 .pdf-textblock-frame {
   position: absolute;
   z-index: 4;
@@ -2571,28 +2957,82 @@ button {
   touch-action: none;
 }
 .pdf-textblock-grip.grip-t {
-  top: -7px;
-  right: -5px;
-  left: -5px;
+  top: -10px;
+  right: -10px;
+  left: -10px;
   height: 9px;
 }
 .pdf-textblock-grip.grip-b {
-  right: -5px;
-  bottom: -7px;
-  left: -5px;
+  right: -10px;
+  bottom: -10px;
+  left: -10px;
   height: 9px;
 }
 .pdf-textblock-grip.grip-l {
-  top: -5px;
-  bottom: -5px;
-  left: -7px;
+  top: -10px;
+  bottom: -10px;
+  left: -10px;
   width: 9px;
 }
 .pdf-textblock-grip.grip-r {
-  top: -5px;
-  right: -7px;
-  bottom: -5px;
+  top: -10px;
+  right: -10px;
+  bottom: -10px;
   width: 9px;
+}
+
+/* Width handles of the picked box, centred on its frame line (outline offset 3px,
+   1px wide), wholly outside the text: px sizes, so they keep their on-screen size at every zoom. No top or
+   bottom middle handle: a box's height follows its text. */
+.pdf-textblock-handle {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  box-sizing: border-box;
+  border: 1px solid var(--object-select);
+  background: var(--object-handle-bg);
+  pointer-events: auto;
+  touch-action: none;
+}
+.pdf-textblock-handle.h-nw,
+.pdf-textblock-handle.h-w,
+.pdf-textblock-handle.h-sw {
+  left: -7px;
+}
+.pdf-textblock-handle.h-ne,
+.pdf-textblock-handle.h-e,
+.pdf-textblock-handle.h-se {
+  right: -7px;
+}
+.pdf-textblock-handle.h-nw,
+.pdf-textblock-handle.h-ne {
+  top: -7px;
+}
+.pdf-textblock-handle.h-sw,
+.pdf-textblock-handle.h-se {
+  bottom: -7px;
+}
+.pdf-textblock-handle.h-w,
+.pdf-textblock-handle.h-e {
+  top: calc(50% - 3.5px);
+  cursor: ew-resize;
+}
+.pdf-textblock-handle.h-nw,
+.pdf-textblock-handle.h-se {
+  cursor: nwse-resize;
+}
+.pdf-textblock-handle.h-ne,
+.pdf-textblock-handle.h-sw {
+  cursor: nesw-resize;
+}
+
+/* While a handle drags: the box's text re-wrapped at the new width, over paper that
+   hides the original lines; a drop the reflow would refuse reads dashed */
+.pdf-textblock-resize-preview {
+  pointer-events: none;
+}
+.pdf-textblock-resize-preview.is-overflow {
+  outline: 1px dashed var(--danger);
 }
 
 /* Live ghost while a block is border-dragged: its text lines ride along on a
@@ -2903,6 +3343,17 @@ button {
 }
 
 .pdf-night .pdf-page-livepreview {
+  filter: invert(1) hue-rotate(180deg);
+}
+
+/* Pending text edits are page content drawn in DOM, so they invert with the page */
+.pdf-night .pdf-textedit-cover,
+.pdf-night .pdf-textedit-preview,
+.pdf-night .pdf-textedit-input,
+.pdf-night .pdf-textedit-ghost,
+.pdf-night .pdf-textinsert-preview,
+.pdf-night .pdf-textinsert-placement-preview,
+.pdf-night .pdf-textblock-ghost {
   filter: invert(1) hue-rotate(180deg);
 }
 
@@ -3416,6 +3867,28 @@ button {
   cursor: default;
 }
 
+.rb-menu .rb-width-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.rb-menu .rb-width-item.active {
+  background: var(--accent-soft);
+}
+
+.rb-width-line {
+  width: 64px;
+  border-radius: 4px;
+  background: currentcolor;
+}
+
+.pdf-page-menu-check {
+  width: 18px;
+  flex: none;
+  text-align: left;
+}
+
 .rb-menu-sep {
   height: 1px;
   margin: 4px 6px;
@@ -3842,6 +4315,11 @@ button {
 
   .pdf-print-root img + img {
     break-before: page;
+  }
+
+  /* Print in grayscale (the print dialog's checkbox) */
+  .pdf-print-root.grayscale img {
+    filter: grayscale(1);
   }
 }
 
@@ -4331,7 +4809,53 @@ button {
 /* ---- selection scope chip in the AI composer header (same look as docs/markdown) ---- */
 
 .ai-scope-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
   margin-bottom: 7px;
+}
+
+.ai-scope-row .ai-scope-preview {
+  flex-basis: 100%;
+}
+
+/* "Selection only" pill beside the scope chip (genoffice#3161): quiet when off, accent-tinted when on */
+.ai-scope-only-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-30);
+  background: none;
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ai-scope-only-btn:hover {
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
+}
+
+.ai-scope-only-btn .ai-scope-only-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-border-strong);
+}
+
+.ai-scope-only-btn.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-dark);
+}
+
+.ai-scope-only-btn.on .ai-scope-only-dot {
+  background: currentColor;
 }
 
 .ai-scope-hint {

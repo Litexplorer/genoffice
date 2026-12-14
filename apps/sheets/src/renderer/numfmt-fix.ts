@@ -26,9 +26,19 @@ import {
 import { ERROR_TYPE_SET, type ErrorType } from '@univerjs/engine-formula'
 import { FontCache, getFontStyleString } from '@univerjs/engine-render'
 import { ConditionalFormattingService } from '@univerjs/preset-sheets-conditional-formatting'
-import { INTERCEPTOR_POINT, SheetInterceptorService } from '@univerjs/sheets'
+import {
+  BEFORE_CELL_EDIT,
+  INTERCEPTOR_POINT,
+  INumfmtService,
+  SheetInterceptorService,
+} from '@univerjs/sheets'
 
 import { getWorkbookMdw } from './app-constants'
+import {
+  getNumberSeparators,
+  numfmtDisplayLocale,
+  onNumberSeparatorsChange,
+} from './number-separators'
 import { isSubstitutedCellFamily } from './cell-font-fallback'
 import type { UniverRuntime } from './univer-state'
 
@@ -63,7 +73,9 @@ function toScientific(value: number, decimals: number): string {
  */
 export function formatGeneral(value: number, budget: number): string {
   if (!Number.isFinite(value)) return String(value)
-  const base = numfmt.format('General', value)
+  const decimal = getNumberSeparators().decimal
+  const local = (text: string): string => (decimal === '.' ? text : text.replace('.', decimal))
+  const base = local(numfmt.format('General', value))
   if (base.length <= budget) return base
   const abs = Math.abs(value)
   const intLen = (abs < 1 ? 1 : Math.floor(Math.log10(abs)) + 1) + (value < 0 ? 1 : 0)
@@ -73,11 +85,11 @@ export function formatGeneral(value: number, budget: number): string {
     let t = value.toFixed(dec)
     if (t.includes('.')) t = t.replace(/0+$/, '').replace(/\.$/, '')
     if (Number(t) === 0 && value !== 0) break
-    if (t.length <= budget) return t
+    if (t.length <= budget) return local(t)
   }
   for (let dec = 5; dec > 0; dec -= 1) {
     const t = toScientific(value, dec)
-    if (t.length <= budget) return t
+    if (t.length <= budget) return local(t)
   }
   return toScientific(value, 0)
 }
@@ -108,12 +120,42 @@ export function hostLocalePattern(pattern: string): string {
   return stripped
 }
 
+/**
+ * The edit text for a cell whose display is the #### overflow fill: its raw
+ * number re-formatted with no width limit; null for anything else (a literal
+ * hash STRING the user typed, or an unhashed display) keeps the incoming text.
+ */
+export function unhashedEditorText(
+  display: unknown,
+  rawValue: unknown,
+  pattern: string | undefined,
+): string | null {
+  if (typeof display !== 'string' || !/^#+$/.test(display)) return null
+  if (typeof rawValue !== 'number') return null
+  return safeFormat(pattern ?? 'General', rawValue)
+}
+
 function safeFormat(pattern: string, value: number | string): string | null {
   try {
-    return numfmt.format(hostLocalePattern(pattern), value, { nbsp: true, throws: false })
+    return numfmt.format(hostLocalePattern(pattern), value, {
+      nbsp: true,
+      throws: false,
+      locale: numfmtDisplayLocale(),
+    })
   } catch {
     return null
   }
+}
+
+/// A formatted number shown beside the grid (chart labels, the copied picture
+/// of a range): the region's separators, like the cells.
+export function formatNumberForDisplay(pattern: string, value: number): string {
+  return String(
+    numfmt.format(hostLocalePattern(pattern), value, {
+      throws: false,
+      locale: numfmtDisplayLocale(),
+    }),
+  )
 }
 
 /// Marker on `cell.custom` for a numeric cell whose shrinkToFit was baked
@@ -346,11 +388,14 @@ export function exponentialDecimalRepair(pattern: string, value: number): string
   const percent = pattern.endsWith('%')
   const scaled = percent ? value * 100 : value
   if (!Number.isFinite(scaled)) return null
-  const text = scaled.toLocaleString('en-US', {
+  const en = scaled.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
     useGrouping: pattern.includes(','),
   })
+  const sep = getNumberSeparators()
+  const text =
+    sep.decimal === '.' ? en : en.replace(/[.,]/g, (ch) => (ch === '.' ? sep.decimal : sep.group))
   return percent ? `${text}%` : text
 }
 
@@ -714,6 +759,7 @@ export function installNumberFormatFix(
   const interceptorService = injector.get(SheetInterceptorService)
   const cfService = injector.get(ConditionalFormattingService)
   const cache = new Map<string, string | null>()
+  const stopSeparatorWatch = onNumberSeparatorsChange(() => cache.clear())
   // Below the value fixes (9.5) so it sees the final displayed text.
   const yenFix = interceptorService.intercept(INTERCEPTOR_POINT.CELL_CONTENT, {
     priority: 9.4,
@@ -955,10 +1001,32 @@ export function installNumberFormatFix(
       )
     },
   })
+  // The cell EDITOR composes its content through the BEFORE_CELL_EDIT write
+  // chain, and for date/time/custom formats Univer passes the display cell
+  // through as the edit text — committing a hashed cell unchanged (F2,
+  // Enter) would store the literal #### as text. Rebuild the edit text from
+  // the raw value at full width before Univer's own editor hook sees it.
+  const numfmtService = injector.get(INumfmtService)
+  const editorUnhash = interceptorService.writeCellInterceptor.intercept(BEFORE_CELL_EDIT, {
+    priority: 95,
+    handler: (value, context, next) => {
+      const raw = context.worksheet.getCellRaw(context.row, context.col)
+      const pattern = numfmtService.getValue(
+        context.unitId,
+        context.subUnitId,
+        context.row,
+        context.col,
+      )?.pattern
+      const text = unhashedEditorText(value?.v, raw?.v, pattern)
+      return next(text === null ? value : { ...value, v: text })
+    },
+  })
   return {
     dispose() {
       valueFix.dispose()
       yenFix.dispose()
+      editorUnhash()
+      stopSeparatorWatch()
     },
   }
 }

@@ -9,6 +9,7 @@ export const ms = {
   aiStarterContinue: 'Teruskan menulis dari bahagian akhir dokumen',
   aiStarterFillTemplate: 'Cari dan isi ruang letak dalam dokumen ini',
   aiGskLoginBtn: 'Log masuk ke Genspark',
+  aiGskLoginOk: 'Berjaya log masuk ke Genspark',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'Buka pembantu AI',
   aiSummarizeBtn: 'Ringkasan AI',
@@ -20,6 +21,12 @@ export const ms = {
   aiScopeSelectionTip:
     'Arahan tulis semula secara lalai hanya terpakai pada pilihan; klik untuk pratonton',
   aiScopeClearTitle: 'Buang skop pilihan',
+  aiScopeOnly: 'Pilihan sahaja',
+  aiScopeOnlyOnTitle:
+    'Pilihan sahaja dihidupkan: hanya pilihan dihantar, tanpa bahagian lain dokumen atau mesej terdahulu, dan hanya ia boleh diubah',
+  aiScopeOnlyOffTitle:
+    'Hantar pilihan sahaja: tanpa bahagian lain dokumen atau mesej terdahulu, dan suntingan kekal di dalamnya',
+  aiScopeOnlyQuote: 'Pilihan sahaja: {words} perkataan',
   aiAskBtn: 'Tanya AI',
   aiAskTitle: 'Minta perubahan pada pilihan',
   aiAskEditTitle: 'Edit arahan dalam baris gilir ini',
@@ -154,6 +161,8 @@ export const ms = {
     '{blocks} blok diterima sebelum penulisan terhenti. Simpan bahagian ini atau buang?',
   aiPartialAdopt: 'Simpan',
   aiPartialDiscard: 'Buang',
+  aiSumProtectedBlocked: 'Tidak digunakan: dokumen dilindungi di luar kawasan yang boleh disunting',
+  aiSumScopeBlocked: 'Tidak digunakan: di luar pilihan',
   aiSumInsertedBlocks: '{count} blok disisipkan',
   aiSumCreateDocument: 'Cipta dokumen baharu',
   aiSumCreatedDocument: '{name} dicipta',

@@ -15,6 +15,8 @@ export const tMain = createI18n({
     dlgInsertAudio: '插入音频',
     filterVideo: '视频',
     filterAudio: '音频',
+    dlgInsertObject: '插入对象',
+    filterOfficeFiles: 'Office 文件',
     dlgInsert3d: '插入 3D 模型',
     filter3d: '3D 模型',
     dlgPickExportDir: '选择导出目录',
@@ -33,6 +35,7 @@ export const tMain = createI18n({
     autosaveDiscard: '放弃',
     closeUnsavedMsg: '此演示文稿有未保存的更改。',
     closeUnsavedDetail: '关闭前是否保存？',
+    linkedSaveMsg: '是否将更改保存到 {path}？',
     btnDontSave: '不保存',
     btnCancel: '取消',
     mediaUnsupportedTitle: '视频可能无法在应用内播放',
@@ -41,7 +44,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'AVI 格式不受内置播放器支持，无法在应用内播放。文件会原样嵌入，导出后在 PowerPoint 中仍可播放。',
     pptImportDetail:
-      'GenOffice 会把演示文稿重建为可编辑的文本框，保持原来的幻灯片顺序和尺寸；形状位置、图片和文字格式暂不保留。原文件不会被改动，转换出的 .pptx 是一个独立副本，之后的保存都写入它。',
+      'GenOffice 编辑的是 .pptx，不是 PowerPoint 97-2003 演示文稿。幻灯片、文字、形状、图片、表格和背景会保留；备注、动画、切换效果和超链接暂不保留。原文件不会被改动，转换出的 .pptx 是一个独立副本，之后的保存都写入它。',
     pptImportFailedTitle: '无法转换这个 .ppt',
     pptImportFailedBody: '文件可能已损坏，或不是有效的 PowerPoint 97-2003 演示文稿。',
     legacyPptTitle: '无法打开 .ppt 旧格式',
@@ -139,6 +142,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Insert Audio',
     filterVideo: 'Video',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Insert Object',
+    filterOfficeFiles: 'Office Files',
     dlgInsert3d: 'Insert 3D Model',
     filter3d: '3D Models',
     dlgPickExportDir: 'Choose Export Folder',
@@ -159,6 +164,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Discard',
     closeUnsavedMsg: 'This presentation has unsaved changes.',
     closeUnsavedDetail: 'Do you want to save them before closing?',
+    linkedSaveMsg: 'Want to save your changes to {path}?',
     btnDontSave: "Don't Save",
     btnCancel: 'Cancel',
     mediaUnsupportedTitle: 'This video may not play inside the app',
@@ -167,7 +173,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'The AVI format is not supported by the built-in player, so it cannot be played inside the app. The file is embedded as-is and still plays in PowerPoint after export.',
     pptImportDetail:
-      'GenOffice rebuilds the deck as editable text boxes, in the original slide order and size; shape geometry, images and text formatting are not carried over yet. The original file is never changed; the converted .pptx is a separate copy that later saves write to.',
+      'GenOffice edits .pptx, not PowerPoint 97-2003 presentations. Slides, text, shapes, pictures, tables and backgrounds carry over; speaker notes, animations, transitions and hyperlinks are not preserved yet. The original file is never changed; the converted .pptx is a separate copy that later saves write to.',
     pptImportFailedTitle: 'Cannot convert this .ppt',
     pptImportFailedBody: 'The file may be damaged or not a valid PowerPoint 97-2003 presentation.',
     legacyPptTitle: 'Cannot open legacy .ppt',
@@ -266,6 +272,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Chèn âm thanh',
     filterVideo: 'Video',
     filterAudio: 'Âm thanh',
+    dlgInsertObject: 'Chèn đối tượng',
+    filterOfficeFiles: 'Tệp Office',
     dlgInsert3d: 'Chèn mô hình 3D',
     filter3d: 'Mô hình 3D',
     dlgPickExportDir: 'Chọn thư mục xuất',
@@ -286,6 +294,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Bỏ qua',
     closeUnsavedMsg: 'Bản trình bày này có những thay đổi chưa được lưu.',
     closeUnsavedDetail: 'Bạn có muốn lưu các thay đổi trước khi đóng không?',
+    linkedSaveMsg: 'Bạn có muốn lưu các thay đổi vào {path} không?',
     btnDontSave: 'Không lưu',
     btnCancel: 'Hủy',
     mediaUnsupportedTitle: 'Video này có thể không phát được bên trong ứng dụng',
@@ -294,7 +303,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Định dạng AVI không được trình phát tích hợp hỗ trợ, vì vậy nó không thể phát bên trong ứng dụng. Tệp được nhúng nguyên trạng và vẫn phát được trong PowerPoint sau khi xuất.',
     pptImportDetail:
-      'GenOffice dựng lại bản trình bày thành các hộp văn bản có thể chỉnh sửa, theo thứ tự và kích thước slide gốc; vị trí hình khối, hình ảnh và định dạng chữ chưa được giữ lại. Tệp gốc không bị thay đổi; tệp .pptx đã chuyển đổi là bản sao riêng mà các lần lưu sau ghi vào.',
+      'GenOffice chỉnh sửa .pptx, không phải bản trình bày PowerPoint 97-2003. Slide, văn bản, hình khối, hình ảnh, bảng và nền được giữ lại; ghi chú, hoạt ảnh, hiệu ứng chuyển tiếp và siêu liên kết chưa được giữ lại. Tệp gốc không bị thay đổi; tệp .pptx đã chuyển đổi là bản sao riêng mà các lần lưu sau ghi vào.',
     pptImportFailedTitle: 'Không thể chuyển đổi tệp .ppt này',
     pptImportFailedBody:
       'Tệp có thể bị hỏng hoặc không phải bản trình bày PowerPoint 97-2003 hợp lệ.',
@@ -399,6 +408,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Ses Ekle',
     filterVideo: 'Video',
     filterAudio: 'Ses',
+    dlgInsertObject: 'Nesne Ekle',
+    filterOfficeFiles: 'Office Dosyaları',
     dlgInsert3d: '3B Model Ekle',
     filter3d: '3B Modeller',
     dlgPickExportDir: 'Dışa Aktarma Klasörünü Seçin',
@@ -419,6 +430,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Yoksay',
     closeUnsavedMsg: 'Bu sunuda kaydedilmemiş değişiklikler var.',
     closeUnsavedDetail: 'Kapatmadan önce kaydetmek istiyor musunuz?',
+    linkedSaveMsg: 'Değişikliklerinizi {path} dosyasına kaydetmek istiyor musunuz?',
     btnDontSave: 'Kaydetme',
     btnCancel: 'İptal',
     mediaUnsupportedTitle: 'Bu video uygulama içinde oynatılamayabilir',
@@ -427,7 +439,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'AVI biçimi yerleşik oynatıcı tarafından desteklenmiyor; bu nedenle uygulama içinde oynatılamaz. Dosya olduğu gibi gömülür ve dışa aktarıldıktan sonra PowerPoint’te yine oynatılır.',
     pptImportDetail:
-      'GenOffice, desteyi özgün slayt sırası ve boyutuyla düzenlenebilir metin kutuları olarak yeniden kurar; şekil yerleşimi, görseller ve metin biçimlendirmesi henüz aktarılmaz. Özgün dosya değiştirilmez; dönüştürülen .pptx, sonraki kayıtların yazıldığı ayrı bir kopyadır.',
+      'GenOffice, PowerPoint 97-2003 sunularını değil .pptx dosyalarını düzenler. Slaytlar, metin, şekiller, görseller, tablolar ve arka planlar aktarılır; konuşmacı notları, animasyonlar, geçişler ve köprüler henüz aktarılmaz. Özgün dosya değiştirilmez; dönüştürülen .pptx, sonraki kayıtların yazıldığı ayrı bir kopyadır.',
     pptImportFailedTitle: 'Bu .ppt dosyası dönüştürülemiyor',
     pptImportFailedBody:
       'Dosya hasarlı olabilir veya geçerli bir PowerPoint 97-2003 sunumu olmayabilir.',
@@ -527,6 +539,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Hang beszúrása',
     filterVideo: 'Videók',
     filterAudio: 'Hangok',
+    dlgInsertObject: 'Objektum beszúrása',
+    filterOfficeFiles: 'Office-fájlok',
     dlgInsert3d: '3D-modell beszúrása',
     filter3d: '3D-modellek',
     dlgPickExportDir: 'Exportmappa kiválasztása',
@@ -547,6 +561,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Elvetés',
     closeUnsavedMsg: 'Ez a bemutató nem mentett módosításokat tartalmaz.',
     closeUnsavedDetail: 'Bezárás előtt mented őket?',
+    linkedSaveMsg: 'Menti a módosításokat ide: {path}?',
     btnDontSave: 'Mentés nélkül',
     btnCancel: 'Mégse',
     mediaUnsupportedTitle: 'Előfordulhat, hogy ez a videó nem játszható le az alkalmazásban',
@@ -661,6 +676,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'オーディオの挿入',
     filterVideo: 'ビデオ',
     filterAudio: 'オーディオ',
+    dlgInsertObject: 'オブジェクトの挿入',
+    filterOfficeFiles: 'Office ファイル',
     dlgInsert3d: '3D モデルの挿入',
     filter3d: '3D モデル',
     dlgPickExportDir: 'エクスポート先フォルダーの選択',
@@ -680,6 +697,7 @@ export const tMain = createI18n({
     autosaveDiscard: '破棄',
     closeUnsavedMsg: 'このプレゼンテーションに未保存の変更があります。',
     closeUnsavedDetail: '閉じる前に保存しますか？',
+    linkedSaveMsg: '{path} への変更を保存しますか？',
     btnDontSave: '保存しない',
     btnCancel: 'キャンセル',
     mediaUnsupportedTitle: 'このビデオはアプリ内で再生できない可能性があります',
@@ -688,7 +706,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'AVI 形式は内蔵プレーヤーでサポートされていないため、アプリ内では再生できません。ファイルはそのまま埋め込まれ、エクスポート後は PowerPoint で再生できます。',
     pptImportDetail:
-      'GenOffice はデッキを、元のスライドの順序とサイズのまま編集可能なテキストボックスとして再構成します。図形の位置、画像、文字書式はまだ反映されません。元のファイルは変更されず、変換された .pptx はそれ以降の保存先となる独立したコピーです。',
+      'GenOffice が編集するのは .pptx で、PowerPoint 97-2003 プレゼンテーションではありません。スライド、テキスト、図形、画像、表、背景は引き継がれます。ノート、アニメーション、画面切り替え、ハイパーリンクはまだ反映されません。元のファイルは変更されず、変換された .pptx はそれ以降の保存先となる独立したコピーです。',
     pptImportFailedTitle: 'この .ppt を変換できません',
     pptImportFailedBody:
       'ファイルが壊れているか、有効な PowerPoint 97-2003 プレゼンテーションではない可能性があります。',
@@ -794,6 +812,8 @@ export const tMain = createI18n({
     dlgInsertAudio: '오디오 삽입',
     filterVideo: '비디오',
     filterAudio: '오디오',
+    dlgInsertObject: '개체 삽입',
+    filterOfficeFiles: 'Office 파일',
     dlgInsert3d: '3D 모델 삽입',
     filter3d: '3D 모델',
     dlgPickExportDir: '내보낼 폴더 선택',
@@ -814,6 +834,7 @@ export const tMain = createI18n({
     autosaveDiscard: '취소',
     closeUnsavedMsg: '이 프레젠테이션에 저장하지 않은 변경 사항이 있습니다.',
     closeUnsavedDetail: '닫기 전에 저장하시겠습니까?',
+    linkedSaveMsg: '변경 내용을 {path}에 저장하시겠습니까?',
     btnDontSave: '저장 안 함',
     btnCancel: '취소',
     mediaUnsupportedTitle: '이 비디오는 앱 내에서 재생되지 않을 수 있습니다',
@@ -822,7 +843,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'AVI 형식은 내장 플레이어에서 지원되지 않아 앱 내에서 재생할 수 없습니다. 파일은 원본 그대로 삽입되며 내보낸 후 PowerPoint에서는 재생할 수 있습니다.',
     pptImportDetail:
-      'GenOffice는 데크를 원본 슬라이드 순서와 크기대로 편집 가능한 텍스트 상자로 다시 만듭니다. 도형 위치, 이미지, 텍스트 서식은 아직 옮겨지지 않습니다. 원본 파일은 변경되지 않으며, 변환된 .pptx는 이후 저장이 기록되는 별도의 사본입니다.',
+      'GenOffice는 PowerPoint 97-2003 프레젠테이션이 아닌 .pptx를 편집합니다. 슬라이드, 텍스트, 도형, 그림, 표, 배경은 그대로 옮겨집니다. 발표자 노트, 애니메이션, 전환 효과, 하이퍼링크는 아직 옮겨지지 않습니다. 원본 파일은 변경되지 않으며, 변환된 .pptx는 이후 저장이 기록되는 별도의 사본입니다.',
     pptImportFailedTitle: '이 .ppt를 변환할 수 없습니다',
     pptImportFailedBody:
       '파일이 손상되었거나 유효한 PowerPoint 97-2003 프레젠테이션이 아닐 수 있습니다.',
@@ -924,6 +945,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Insérer un audio',
     filterVideo: 'Vidéo',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Insérer un objet',
+    filterOfficeFiles: 'Fichiers Office',
     dlgInsert3d: 'Insérer un modèle 3D',
     filter3d: 'Modèles 3D',
     dlgPickExportDir: "Choisir le dossier d'exportation",
@@ -944,6 +967,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Ignorer',
     closeUnsavedMsg: 'Cette présentation contient des modifications non enregistrées.',
     closeUnsavedDetail: 'Voulez-vous les enregistrer avant de fermer ?',
+    linkedSaveMsg: 'Voulez-vous enregistrer vos modifications dans {path} ?',
     btnDontSave: 'Ne pas enregistrer',
     btnCancel: 'Annuler',
     mediaUnsupportedTitle: 'Cette vidéo peut ne pas être lue dans l’application',
@@ -952,7 +976,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Le format AVI n’est pas pris en charge par le lecteur intégré : lecture impossible dans l’application. Le fichier est incorporé tel quel et reste lisible dans PowerPoint après export.',
     pptImportDetail:
-      'GenOffice reconstruit le deck en zones de texte modifiables, dans l’ordre et à la taille d’origine des diapositives ; la géométrie des formes, les images et la mise en forme du texte ne sont pas encore conservées. Le fichier d’origine n’est jamais modifié ; le .pptx converti est une copie distincte sur laquelle les enregistrements suivants écrivent.',
+      'GenOffice modifie les .pptx, pas les présentations PowerPoint 97-2003. Les diapositives, le texte, les formes, les images, les tableaux et les arrière-plans sont conservés ; les notes, les animations, les transitions et les liens hypertexte ne le sont pas encore. Le fichier d’origine n’est jamais modifié ; le .pptx converti est une copie distincte sur laquelle les enregistrements suivants écrivent.',
     pptImportFailedTitle: 'Impossible de convertir ce .ppt',
     pptImportFailedBody:
       'Le fichier est peut-être endommagé ou n’est pas une présentation PowerPoint 97-2003 valide.',
@@ -1060,6 +1084,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Audio einfügen',
     filterVideo: 'Video',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Objekt einfügen',
+    filterOfficeFiles: 'Office-Dateien',
     dlgInsert3d: '3D-Modell einfügen',
     filter3d: '3D-Modelle',
     dlgPickExportDir: 'Exportordner auswählen',
@@ -1080,6 +1106,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Verwerfen',
     closeUnsavedMsg: 'Diese Präsentation enthält ungespeicherte Änderungen.',
     closeUnsavedDetail: 'Vor dem Schließen speichern?',
+    linkedSaveMsg: 'Möchten Sie Ihre Änderungen in {path} speichern?',
     btnDontSave: 'Nicht speichern',
     btnCancel: 'Abbrechen',
     mediaUnsupportedTitle: 'Dieses Video kann in der App möglicherweise nicht wiedergegeben werden',
@@ -1088,7 +1115,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Das AVI-Format wird vom integrierten Player nicht unterstützt und kann in der App nicht wiedergegeben werden. Die Datei wird unverändert eingebettet und ist nach dem Export in PowerPoint weiterhin abspielbar.',
     pptImportDetail:
-      'GenOffice baut das Deck als editierbare Textfelder in der ursprünglichen Folienreihenfolge und -größe wieder auf; Formgeometrie, Bilder und Textformatierung werden noch nicht übernommen. Die Originaldatei wird nie verändert; die konvertierte .pptx ist eine separate Kopie, in die spätere Speicherungen schreiben.',
+      'GenOffice bearbeitet .pptx, keine PowerPoint 97-2003-Präsentationen. Folien, Text, Formen, Bilder, Tabellen und Hintergründe werden übernommen; Notizen, Animationen, Übergänge und Hyperlinks werden noch nicht übernommen. Die Originaldatei wird nie verändert; die konvertierte .pptx ist eine separate Kopie, in die spätere Speicherungen schreiben.',
     pptImportFailedTitle: 'Diese .ppt kann nicht konvertiert werden',
     pptImportFailedBody:
       'Die Datei ist möglicherweise beschädigt oder keine gültige PowerPoint-97-2003-Präsentation.',
@@ -1195,6 +1222,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Insertar audio',
     filterVideo: 'Vídeo',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Insertar objeto',
+    filterOfficeFiles: 'Archivos de Office',
     dlgInsert3d: 'Insertar modelo 3D',
     filter3d: 'Modelos 3D',
     dlgPickExportDir: 'Elegir carpeta de exportación',
@@ -1215,6 +1244,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Descartar',
     closeUnsavedMsg: 'Esta presentación tiene cambios sin guardar.',
     closeUnsavedDetail: '¿Desea guardarlos antes de cerrar?',
+    linkedSaveMsg: '¿Desea guardar los cambios en {path}?',
     btnDontSave: 'No guardar',
     btnCancel: 'Cancelar',
     mediaUnsupportedTitle: 'Es posible que este video no se reproduzca dentro de la aplicación',
@@ -1223,7 +1253,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'El formato AVI no es compatible con el reproductor integrado y no se puede reproducir en la aplicación. El archivo se incrusta tal cual y sigue reproduciéndose en PowerPoint tras exportar.',
     pptImportDetail:
-      'GenOffice reconstruye la presentación como cuadros de texto editables, en el orden y tamaño originales de las diapositivas; la geometría de las formas, las imágenes y el formato del texto aún no se conservan. El archivo original nunca se modifica; el .pptx convertido es una copia aparte en la que se escriben los guardados posteriores.',
+      'GenOffice edita .pptx, no presentaciones de PowerPoint 97-2003. Las diapositivas, el texto, las formas, las imágenes, las tablas y los fondos se conservan; las notas, las animaciones, las transiciones y los hipervínculos aún no se conservan. El archivo original nunca se modifica; el .pptx convertido es una copia aparte en la que se escriben los guardados posteriores.',
     pptImportFailedTitle: 'No se puede convertir este .ppt',
     pptImportFailedBody:
       'El archivo puede estar dañado o no ser una presentación válida de PowerPoint 97-2003.',
@@ -1329,6 +1359,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'แทรกเสียง',
     filterVideo: 'วิดีโอ',
     filterAudio: 'เสียง',
+    dlgInsertObject: 'แทรกวัตถุ',
+    filterOfficeFiles: 'ไฟล์ Office',
     dlgInsert3d: 'แทรกโมเดล 3D',
     filter3d: 'โมเดล 3D',
     dlgPickExportDir: 'เลือกโฟลเดอร์ส่งออก',
@@ -1348,6 +1380,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'ละทิ้ง',
     closeUnsavedMsg: 'งานนำเสนอนี้มีการเปลี่ยนแปลงที่ยังไม่ได้บันทึก',
     closeUnsavedDetail: 'ต้องการบันทึกก่อนปิดหรือไม่?',
+    linkedSaveMsg: 'ต้องการบันทึกการเปลี่ยนแปลงลงใน {path} หรือไม่?',
     btnDontSave: 'ไม่บันทึก',
     btnCancel: 'ยกเลิก',
     mediaUnsupportedTitle: 'วิดีโอนี้อาจเล่นในแอปไม่ได้',
@@ -1356,7 +1389,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'รูปแบบ AVI ไม่รองรับโดยเครื่องเล่นในตัว จึงเล่นในแอปไม่ได้ ไฟล์จะถูกฝังตามต้นฉบับและยังเล่นได้ใน PowerPoint หลังส่งออก',
     pptImportDetail:
-      'GenOffice สร้างเดคใหม่เป็นกล่องข้อความที่แก้ไขได้ตามลำดับและขนาดสไลด์เดิม; ตำแหน่งรูปทรง รูปภาพ และการจัดรูปแบบข้อความยังไม่ถูกนำมาด้วย ไฟล์ต้นฉบับจะไม่ถูกแก้ไข; ไฟล์ .pptx ที่แปลงแล้วเป็นสำเนาแยกต่างหากที่การบันทึกครั้งถัดไปจะเขียนลงไป',
+      'GenOffice แก้ไขไฟล์ .pptx ไม่ใช่งานนำเสนอ PowerPoint 97-2003 สไลด์ ข้อความ รูปทรง รูปภาพ ตาราง และพื้นหลังจะถูกนำมาด้วย; บันทึกย่อ ภาพเคลื่อนไหว การเปลี่ยนสไลด์ และไฮเปอร์ลิงก์ยังไม่ถูกนำมาด้วย ไฟล์ต้นฉบับจะไม่ถูกแก้ไข; ไฟล์ .pptx ที่แปลงแล้วเป็นสำเนาแยกต่างหากที่การบันทึกครั้งถัดไปจะเขียนลงไป',
     pptImportFailedTitle: 'ไม่สามารถแปลงไฟล์ .ppt นี้',
     pptImportFailedBody: 'ไฟล์อาจเสียหายหรือไม่ใช่งานนำเสนอ PowerPoint 97-2003 ที่ถูกต้อง',
     legacyPptTitle: 'ไม่สามารถเปิดไฟล์ .ppt',
@@ -1456,6 +1489,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Sisipkan Audio',
     filterVideo: 'Video',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Sisipkan Objek',
+    filterOfficeFiles: 'File Office',
     dlgInsert3d: 'Sisipkan Model 3D',
     filter3d: 'Model 3D',
     dlgPickExportDir: 'Pilih Folder Ekspor',
@@ -1476,6 +1511,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Buang',
     closeUnsavedMsg: 'Presentasi ini memiliki perubahan yang belum disimpan.',
     closeUnsavedDetail: 'Simpan sebelum menutup?',
+    linkedSaveMsg: 'Simpan perubahan Anda ke {path}?',
     btnDontSave: 'Jangan Simpan',
     btnCancel: 'Batal',
     mediaUnsupportedTitle: 'Video ini mungkin tidak dapat diputar di dalam aplikasi',
@@ -1484,7 +1520,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Format AVI tidak didukung pemutar bawaan sehingga tidak dapat diputar di aplikasi. File disematkan apa adanya dan tetap dapat diputar di PowerPoint setelah diekspor.',
     pptImportDetail:
-      'GenOffice membangun kembali dek sebagai kotak teks yang dapat diedit, dalam urutan dan ukuran slide asli; geometri bentuk, gambar, dan pemformatan teks belum dibawa. File asli tidak pernah diubah; .pptx yang dikonversi adalah salinan terpisah yang ditulis oleh penyimpanan berikutnya.',
+      'GenOffice mengedit .pptx, bukan presentasi PowerPoint 97-2003. Slide, teks, bentuk, gambar, tabel, dan latar belakang dibawa; catatan, animasi, transisi, dan hyperlink belum dibawa. File asli tidak pernah diubah; .pptx yang dikonversi adalah salinan terpisah yang ditulis oleh penyimpanan berikutnya.',
     pptImportFailedTitle: 'Tidak dapat mengonversi .ppt ini',
     pptImportFailedBody: 'File mungkin rusak atau bukan presentasi PowerPoint 97-2003 yang valid.',
     legacyPptTitle: 'Tidak dapat membuka format .ppt',
@@ -1587,6 +1623,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Вставка звука',
     filterVideo: 'Видео',
     filterAudio: 'Звук',
+    dlgInsertObject: 'Вставка объекта',
+    filterOfficeFiles: 'Файлы Office',
     dlgInsert3d: 'Вставка 3D-модели',
     filter3d: '3D-модели',
     dlgPickExportDir: 'Выбор папки для экспорта',
@@ -1607,6 +1645,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Отклонить',
     closeUnsavedMsg: 'В этой презентации есть несохранённые изменения.',
     closeUnsavedDetail: 'Сохранить их перед закрытием?',
+    linkedSaveMsg: 'Сохранить изменения в {path}?',
     btnDontSave: 'Не сохранять',
     btnCancel: 'Отмена',
     mediaUnsupportedTitle: 'Это видео может не воспроизводиться в приложении',
@@ -1615,7 +1654,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Формат AVI не поддерживается встроенным проигрывателем, воспроизведение в приложении невозможно. Файл встраивается без изменений и по-прежнему воспроизводится в PowerPoint после экспорта.',
     pptImportDetail:
-      'GenOffice пересобирает презентацию в редактируемые текстовые блоки, сохраняя порядок и размер исходных слайдов; геометрия фигур, изображения и форматирование текста пока не переносятся. Исходный файл не меняется; преобразованный .pptx — отдельная копия, в которую пишутся последующие сохранения.',
+      'GenOffice редактирует .pptx, а не презентации PowerPoint 97-2003. Слайды, текст, фигуры, изображения, таблицы и фон переносятся; заметки, анимация, переходы и гиперссылки пока не переносятся. Исходный файл не меняется; преобразованный .pptx — отдельная копия, в которую пишутся последующие сохранения.',
     pptImportFailedTitle: 'Не удалось преобразовать этот .ppt',
     pptImportFailedBody:
       'Возможно, файл повреждён или это не действительная презентация PowerPoint 97-2003.',
@@ -1720,6 +1759,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'إدراج صوت',
     filterVideo: 'فيديو',
     filterAudio: 'صوت',
+    dlgInsertObject: 'إدراج كائن',
+    filterOfficeFiles: 'ملفات Office',
     dlgInsert3d: 'إدراج نموذج ثلاثي الأبعاد',
     filter3d: 'نماذج ثلاثية الأبعاد',
     dlgPickExportDir: 'اختيار مجلد التصدير',
@@ -1740,6 +1781,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'تجاهل',
     closeUnsavedMsg: 'يحتوي هذا العرض التقديمي على تغييرات غير محفوظة.',
     closeUnsavedDetail: 'هل تريد حفظها قبل الإغلاق؟',
+    linkedSaveMsg: 'هل تريد حفظ تغييراتك في {path}؟',
     btnDontSave: 'عدم الحفظ',
     btnCancel: 'إلغاء',
     mediaUnsupportedTitle: 'قد لا يتم تشغيل هذا الفيديو داخل التطبيق',
@@ -1748,7 +1790,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'تنسيق AVI غير مدعوم في المشغّل المدمج ولا يمكن تشغيله داخل التطبيق. يتم تضمين الملف كما هو ويظل قابلاً للتشغيل في PowerPoint بعد التصدير.',
     pptImportDetail:
-      'يعيد GenOffice بناء العرض كمربعات نص قابلة للتحرير، بترتيب الشرائح وأبعادها الأصلية؛ لا يتم نقل موضع الأشكال أو الصور أو تنسيق النص بعد. الملف الأصلي لا يتغير أبداً؛ ملف .pptx المحوَّل نسخة منفصلة تُكتب فيها عمليات الحفظ اللاحقة.',
+      'يحرّر GenOffice ملفات .pptx وليس عروض PowerPoint 97-2003. تُنقل الشرائح والنصوص والأشكال والصور والجداول والخلفيات؛ ولا تُنقل الملاحظات والحركات والانتقالات والارتباطات التشعبية بعد. الملف الأصلي لا يتغير أبداً؛ ملف .pptx المحوَّل نسخة منفصلة تُكتب فيها عمليات الحفظ اللاحقة.',
     pptImportFailedTitle: 'لا يمكن تحويل ملف .ppt هذا',
     pptImportFailedBody:
       'قد يكون الملف تالفاً أو ليس عرضاً تقديمياً صالحاً بصيغة PowerPoint 97-2003.',
@@ -1849,6 +1891,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Inserir Áudio',
     filterVideo: 'Vídeo',
     filterAudio: 'Áudio',
+    dlgInsertObject: 'Inserir objeto',
+    filterOfficeFiles: 'Arquivos do Office',
     dlgInsert3d: 'Inserir Modelo 3D',
     filter3d: 'Modelos 3D',
     dlgPickExportDir: 'Escolher Pasta de Exportação',
@@ -1869,6 +1913,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Descartar',
     closeUnsavedMsg: 'Esta apresentação tem alterações não salvas.',
     closeUnsavedDetail: 'Deseja salvá-las antes de fechar?',
+    linkedSaveMsg: 'Deseja salvar suas alterações em {path}?',
     btnDontSave: 'Não Salvar',
     btnCancel: 'Cancelar',
     mediaUnsupportedTitle: 'Este vídeo pode não ser reproduzido dentro do aplicativo',
@@ -1877,7 +1922,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'O formato AVI não é suportado pelo player integrado e não pode ser reproduzido no aplicativo. O arquivo é incorporado como está e continua reproduzível no PowerPoint após a exportação.',
     pptImportDetail:
-      'O GenOffice reconstrói a apresentação como caixas de texto editáveis, na ordem e tamanho originais dos slides; geometria das formas, imagens e formatação de texto ainda não são transportadas. O arquivo original nunca é alterado; o .pptx convertido é uma cópia separada em que os salvamentos seguintes gravam.',
+      'O GenOffice edita .pptx, não apresentações do PowerPoint 97-2003. Slides, texto, formas, imagens, tabelas e planos de fundo são mantidos; anotações, animações, transições e hiperlinks ainda não são transportados. O arquivo original nunca é alterado; o .pptx convertido é uma cópia separada em que os salvamentos seguintes gravam.',
     pptImportFailedTitle: 'Não é possível converter este .ppt',
     pptImportFailedBody:
       'O arquivo pode estar danificado ou não é uma apresentação válida do PowerPoint 97-2003.',
@@ -1982,6 +2027,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Inserisci audio',
     filterVideo: 'Video',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Inserisci oggetto',
+    filterOfficeFiles: 'File di Office',
     dlgInsert3d: 'Inserisci modello 3D',
     filter3d: 'Modelli 3D',
     dlgPickExportDir: 'Scegli la cartella di esportazione',
@@ -2002,6 +2049,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Ignora',
     closeUnsavedMsg: 'Questa presentazione contiene modifiche non salvate.',
     closeUnsavedDetail: 'Salvarle prima di chiudere?',
+    linkedSaveMsg: 'Salvare le modifiche in {path}?',
     btnDontSave: 'Non salvare',
     btnCancel: 'Annulla',
     mediaUnsupportedTitle: 'Questo video potrebbe non essere riprodotto nell’app',
@@ -2010,7 +2058,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Il formato AVI non è supportato dal lettore integrato e non può essere riprodotto nell’app. Il file viene incorporato così com’è e resta riproducibile in PowerPoint dopo l’esportazione.',
     pptImportDetail:
-      'GenOffice ricostruisce il deck come caselle di testo modificabili, nell’ordine e con le dimensioni originali delle diapositive; geometria delle forme, immagini e formattazione del testo non sono ancora trasferite. Il file originale non viene mai modificato; il .pptx convertito è una copia separata su cui vengono scritti i salvataggi successivi.',
+      'GenOffice modifica i .pptx, non le presentazioni PowerPoint 97-2003. Diapositive, testo, forme, immagini, tabelle e sfondi vengono mantenuti; note, animazioni, transizioni e collegamenti ipertestuali non sono ancora trasferiti. Il file originale non viene mai modificato; il .pptx convertito è una copia separata su cui vengono scritti i salvataggi successivi.',
     pptImportFailedTitle: 'Impossibile convertire questo .ppt',
     pptImportFailedBody:
       'Il file potrebbe essere danneggiato o non essere una presentazione PowerPoint 97-2003 valida.',
@@ -2118,6 +2166,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Wstaw dźwięk',
     filterVideo: 'Wideo',
     filterAudio: 'Dźwięk',
+    dlgInsertObject: 'Wstaw obiekt',
+    filterOfficeFiles: 'Pliki pakietu Office',
     dlgInsert3d: 'Wstaw model 3D',
     filter3d: 'Modele 3D',
     dlgPickExportDir: 'Wybierz folder eksportu',
@@ -2138,6 +2188,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Odrzuć',
     closeUnsavedMsg: 'Ta prezentacja zawiera niezapisane zmiany.',
     closeUnsavedDetail: 'Czy zapisać je przed zamknięciem?',
+    linkedSaveMsg: 'Czy zapisać zmiany w {path}?',
     btnDontSave: 'Nie zapisuj',
     btnCancel: 'Anuluj',
     mediaUnsupportedTitle: 'Ten film może nie odtwarzać się w aplikacji',
@@ -2146,7 +2197,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Format AVI nie jest obsługiwany przez wbudowany odtwarzacz i nie można go odtworzyć w aplikacji. Plik jest osadzany bez zmian i po eksporcie nadal odtwarza się w programie PowerPoint.',
     pptImportDetail:
-      'GenOffice przebudowuje prezentację na edytowalne pola tekstowe, w oryginalnej kolejności i rozmiarze slajdów; geometria kształtów, obrazy i formatowanie tekstu nie są jeszcze przenoszone. Oryginalny plik nigdy nie jest zmieniany; przekonwertowany .pptx to osobna kopia, do której zapisują się kolejne zapisy.',
+      'GenOffice edytuje pliki .pptx, a nie prezentacje PowerPoint 97-2003. Slajdy, tekst, kształty, obrazy, tabele i tła są przenoszone; notatki, animacje, przejścia i hiperłącza nie są jeszcze przenoszone. Oryginalny plik nigdy nie jest zmieniany; przekonwertowany .pptx to osobna kopia, do której zapisują się kolejne zapisy.',
     pptImportFailedTitle: 'Nie można przekonwertować tego pliku .ppt',
     pptImportFailedBody:
       'Plik może być uszkodzony lub nie jest prawidłową prezentacją PowerPoint 97-2003.',
@@ -2251,6 +2302,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Vložit zvuk',
     filterVideo: 'Video',
     filterAudio: 'Zvuk',
+    dlgInsertObject: 'Vložit objekt',
+    filterOfficeFiles: 'Soubory Office',
     dlgInsert3d: 'Vložit 3D model',
     filter3d: '3D modely',
     dlgPickExportDir: 'Zvolte složku pro export',
@@ -2271,6 +2324,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Zahodit',
     closeUnsavedMsg: 'Tato prezentace obsahuje neuložené změny.',
     closeUnsavedDetail: 'Chcete je před zavřením uložit?',
+    linkedSaveMsg: 'Chcete uložit změny do {path}?',
     btnDontSave: 'Neukládat',
     btnCancel: 'Zrušit',
     mediaUnsupportedTitle: 'Toto video se v aplikaci možná nepřehraje',
@@ -2279,7 +2333,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Formát AVI není vestavěným přehrávačem podporován, takže ho v aplikaci nelze přehrát. Soubor je vložen beze změny a po exportu se v PowerPointu stále přehrává.',
     pptImportDetail:
-      'GenOffice prezentaci znovu sestaví jako upravitelná textová pole, v původním pořadí a velikosti snímků; geometrie tvarů, obrázky a formátování textu se zatím nepřenášejí. Původní soubor se nikdy nemění; převedený .pptx je samostatná kopie, do které se zapisují další uložení.',
+      'GenOffice upravuje soubory .pptx, ne prezentace PowerPoint 97-2003. Snímky, text, tvary, obrázky, tabulky a pozadí se přenášejí; poznámky, animace, přechody a hypertextové odkazy se zatím nepřenášejí. Původní soubor se nikdy nemění; převedený .pptx je samostatná kopie, do které se zapisují další uložení.',
     pptImportFailedTitle: 'Tento .ppt nelze převést',
     pptImportFailedBody:
       'Soubor může být poškozený nebo jde o neplatnou prezentaci PowerPoint 97-2003.',
@@ -2382,6 +2436,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Audio invoegen',
     filterVideo: 'Video',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Object invoegen',
+    filterOfficeFiles: 'Office-bestanden',
     dlgInsert3d: '3D-model invoegen',
     filter3d: '3D-modellen',
     dlgPickExportDir: 'Exportmap kiezen',
@@ -2402,6 +2458,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Negeren',
     closeUnsavedMsg: 'Deze presentatie bevat niet-opgeslagen wijzigingen.',
     closeUnsavedDetail: 'Wilt u ze opslaan voordat u sluit?',
+    linkedSaveMsg: 'Wilt u uw wijzigingen opslaan in {path}?',
     btnDontSave: 'Niet opslaan',
     btnCancel: 'Annuleren',
     mediaUnsupportedTitle: 'Deze video wordt mogelijk niet afgespeeld in de app',
@@ -2410,7 +2467,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Het AVI-formaat wordt niet ondersteund door de ingebouwde speler en kan niet in de app worden afgespeeld. Het bestand wordt ongewijzigd ingesloten en blijft na export afspeelbaar in PowerPoint.',
     pptImportDetail:
-      'GenOffice bouwt de deck opnieuw op als bewerkbare tekstvakken, in de oorspronkelijke slidevolgorde en -grootte; vormgeometrie, afbeeldingen en tekstopmaak worden nog niet overgezet. Het originele bestand wordt nooit gewijzigd; de geconverteerde .pptx is een aparte kopie waar latere opslagen naar schrijven.',
+      'GenOffice bewerkt .pptx, geen PowerPoint 97-2003-presentaties. Dia’s, tekst, vormen, afbeeldingen, tabellen en achtergronden worden overgezet; notities, animaties, overgangen en hyperlinks worden nog niet overgezet. Het originele bestand wordt nooit gewijzigd; de geconverteerde .pptx is een aparte kopie waar latere opslagen naar schrijven.',
     pptImportFailedTitle: 'Deze .ppt kan niet worden geconverteerd',
     pptImportFailedBody:
       'Het bestand is mogelijk beschadigd of geen geldige PowerPoint 97-2003-presentatie.',
@@ -2515,6 +2572,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'Sisipkan Audio',
     filterVideo: 'Video',
     filterAudio: 'Audio',
+    dlgInsertObject: 'Sisipkan Objek',
+    filterOfficeFiles: 'Fail Office',
     dlgInsert3d: 'Sisipkan Model 3D',
     filter3d: 'Model 3D',
     dlgPickExportDir: 'Pilih Folder Eksport',
@@ -2535,6 +2594,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'Buang',
     closeUnsavedMsg: 'Persembahan ini mempunyai perubahan yang belum disimpan.',
     closeUnsavedDetail: 'Adakah anda mahu menyimpannya sebelum menutup?',
+    linkedSaveMsg: 'Adakah anda mahu menyimpan perubahan anda ke {path}?',
     btnDontSave: 'Jangan Simpan',
     btnCancel: 'Batal',
     mediaUnsupportedTitle: 'Video ini mungkin tidak dapat dimainkan dalam aplikasi',
@@ -2543,7 +2603,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'Format AVI tidak disokong oleh pemain terbina dalam dan tidak boleh dimainkan dalam aplikasi. Fail dibenamkan seadanya dan masih boleh dimainkan dalam PowerPoint selepas eksport.',
     pptImportDetail:
-      'GenOffice membina semula dek sebagai kotak teks yang boleh disunting, mengikut urutan dan saiz slaid asal; geometri bentuk, imej dan pemformatan teks belum dibawa. Fail asal tidak pernah diubah; .pptx yang ditukar ialah salinan berasingan yang ditulis oleh simpanan berikutnya.',
+      'GenOffice menyunting .pptx, bukan pembentangan PowerPoint 97-2003. Slaid, teks, bentuk, imej, jadual dan latar belakang dibawa; nota, animasi, peralihan dan hiperpautan belum dibawa. Fail asal tidak pernah diubah; .pptx yang ditukar ialah salinan berasingan yang ditulis oleh simpanan berikutnya.',
     pptImportFailedTitle: 'Tidak dapat menukar .ppt ini',
     pptImportFailedBody: 'Fail mungkin rosak atau bukan pembentangan PowerPoint 97-2003 yang sah.',
     legacyPptTitle: 'Tidak dapat membuka format .ppt lama',
@@ -2646,6 +2706,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'הוספת שמע',
     filterVideo: 'וידאו',
     filterAudio: 'שמע',
+    dlgInsertObject: 'הוספת אובייקט',
+    filterOfficeFiles: 'קובצי Office',
     dlgInsert3d: 'הוספת מודל תלת-ממד',
     filter3d: 'מודלים תלת-ממדיים',
     dlgPickExportDir: 'בחירת תיקיית ייצוא',
@@ -2665,6 +2727,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'התעלם',
     closeUnsavedMsg: 'במצגת זו יש שינויים שלא נשמרו.',
     closeUnsavedDetail: 'האם לשמור אותם לפני הסגירה?',
+    linkedSaveMsg: 'האם לשמור את השינויים שלך ב-{path}?',
     btnDontSave: 'אל תשמור',
     btnCancel: 'ביטול',
     mediaUnsupportedTitle: 'ייתכן שסרטון זה לא יופעל בתוך האפליקציה',
@@ -2673,7 +2736,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'פורמט AVI אינו נתמך בנגן המובנה ולא ניתן להפעילו באפליקציה. הקובץ מוטמע כפי שהוא ועדיין ניתן להפעלה ב-PowerPoint לאחר הייצוא.',
     pptImportDetail:
-      'GenOffice בונה מחדש את החפיסה כתיבות טקסט הניתנות לעריכה, בסדר ובגודל המקוריים של השקופיות; מיקום צורות, תמונות ועיצוב טקסט עדיין לא מועברים. הקובץ המקורי לעולם אינו משתנה; ה-.pptx המומר הוא עותק נפרד שאליו נכתבות השמירות הבאות.',
+      'GenOffice עורך קובצי .pptx, לא מצגות PowerPoint 97-2003. שקופיות, טקסט, צורות, תמונות, טבלאות ורקעים מועברים; הערות, הנפשות, מעברים והיפר-קישורים עדיין לא מועברים. הקובץ המקורי לעולם אינו משתנה; ה-.pptx המומר הוא עותק נפרד שאליו נכתבות השמירות הבאות.',
     pptImportFailedTitle: 'לא ניתן להמיר את קובץ ה-.ppt הזה',
     pptImportFailedBody: 'ייתכן שהקובץ פגום או שאינו מצגת PowerPoint 97-2003 תקינה.',
     legacyPptTitle: 'לא ניתן לפתוח את הפורמט הישן .ppt',
@@ -2771,6 +2834,8 @@ export const tMain = createI18n({
     dlgInsertAudio: 'ऑडियो सम्मिलित करें',
     filterVideo: 'वीडियो',
     filterAudio: 'ऑडियो',
+    dlgInsertObject: 'ऑब्जेक्ट सम्मिलित करें',
+    filterOfficeFiles: 'Office फ़ाइलें',
     dlgInsert3d: '3D मॉडल सम्मिलित करें',
     filter3d: '3D मॉडल',
     dlgPickExportDir: 'निर्यात फ़ोल्डर चुनें',
@@ -2791,6 +2856,7 @@ export const tMain = createI18n({
     autosaveDiscard: 'छोड़ें',
     closeUnsavedMsg: 'इस प्रस्तुति में सहेजे नहीं गए परिवर्तन हैं।',
     closeUnsavedDetail: 'क्या आप बंद करने से पहले उन्हें सहेजना चाहते हैं?',
+    linkedSaveMsg: 'क्या आप अपने परिवर्तन {path} में सहेजना चाहते हैं?',
     btnDontSave: 'न सहेजें',
     btnCancel: 'रद्द करें',
     mediaUnsupportedTitle: 'यह वीडियो ऐप के भीतर नहीं चल सकता है',
@@ -2799,7 +2865,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'AVI प्रारूप अंतर्निहित प्लेयर द्वारा समर्थित नहीं है और ऐप में नहीं चलाया जा सकता। फ़ाइल यथावत एम्बेड की जाती है और निर्यात के बाद PowerPoint में चलती रहती है।',
     pptImportDetail:
-      'GenOffice प्रस्तुति को संपादन योग्य टेक्स्ट बॉक्स के रूप में, मूल स्लाइड क्रम और आकार में फिर से बनाता है; आकृतियों की स्थिति, चित्र और टेक्स्ट फ़ॉर्मैटिंग अभी नहीं लाए जाते। मूल फ़ाइल कभी नहीं बदलती; रूपांतरित .pptx एक अलग प्रति है जिसमें आगे के सेव लिखे जाते हैं।',
+      'GenOffice .pptx संपादित करता है, PowerPoint 97-2003 प्रस्तुतियाँ नहीं। स्लाइड, टेक्स्ट, आकृतियाँ, चित्र, तालिकाएँ और पृष्ठभूमि साथ आते हैं; नोट्स, एनिमेशन, ट्रांज़िशन और हाइपरलिंक अभी नहीं लाए जाते। मूल फ़ाइल कभी नहीं बदलती; रूपांतरित .pptx एक अलग प्रति है जिसमें आगे के सेव लिखे जाते हैं।',
     pptImportFailedTitle: 'इस .ppt को बदला नहीं जा सकता',
     pptImportFailedBody:
       'फ़ाइल क्षतिग्रस्त हो सकती है या मान्य PowerPoint 97-2003 प्रस्तुति नहीं है।',
@@ -2902,6 +2968,8 @@ export const tMain = createI18n({
     dlgInsertAudio: '插入音訊',
     filterVideo: '視訊',
     filterAudio: '音訊',
+    dlgInsertObject: '插入物件',
+    filterOfficeFiles: 'Office 檔案',
     dlgInsert3d: '插入 3D 模型',
     filter3d: '3D 模型',
     dlgPickExportDir: '選擇匯出目錄',
@@ -2920,6 +2988,7 @@ export const tMain = createI18n({
     autosaveDiscard: '放棄',
     closeUnsavedMsg: '此簡報有未儲存的變更。',
     closeUnsavedDetail: '關閉前是否要儲存？',
+    linkedSaveMsg: '是否要將變更儲存到 {path}？',
     btnDontSave: '不儲存',
     btnCancel: '取消',
     mediaUnsupportedTitle: '影片可能無法在應用程式內播放',
@@ -2928,7 +2997,7 @@ export const tMain = createI18n({
     mediaAviBody:
       'AVI 格式不受內建播放器支援，無法在應用程式內播放。檔案會原樣嵌入，匯出後在 PowerPoint 中仍可播放。',
     pptImportDetail:
-      'GenOffice 會把簡報重建為可編輯的文字方塊，保持原來的投影片順序和尺寸；形狀位置、圖片和文字格式暫不保留。原檔案不會被改動，轉換出的 .pptx 是一個獨立副本，之後的儲存都寫入它。',
+      'GenOffice 編輯的是 .pptx，不是 PowerPoint 97-2003 簡報。投影片、文字、圖形、圖片、表格和背景會保留；備忘稿、動畫、轉場效果和超連結暫不保留。原檔案不會被改動，轉換出的 .pptx 是一個獨立副本，之後的儲存都寫入它。',
     pptImportFailedTitle: '無法轉換這個 .ppt',
     pptImportFailedBody: '檔案可能已損毀，或不是有效的 PowerPoint 97-2003 簡報。',
     legacyPptTitle: '無法開啟 .ppt 舊格式',

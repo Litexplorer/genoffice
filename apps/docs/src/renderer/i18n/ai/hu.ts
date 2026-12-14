@@ -11,6 +11,7 @@ export const hu = {
   aiStarterContinue: 'Folytasd az írást ott, ahol a dokumentum abbahagyta',
   aiStarterFillTemplate: 'Keresd meg és töltsd ki a dokumentum helyőrzőit',
   aiGskLoginBtn: 'Bejelentkezés a Gensparkba',
+  aiGskLoginOk: 'Bejelentkezve a Gensparkba',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'AI-asszisztens megnyitása',
   aiSummarizeBtn: 'AI-összefoglalás',
@@ -24,6 +25,12 @@ export const hu = {
   aiScopeSelectionTip:
     'Az átfogalmazás jellegű kérések alapértelmezés szerint a kijelölésre vonatkoznak; kattints az előnézethez',
   aiScopeClearTitle: 'Kijelölési hatókör törlése',
+  aiScopeOnly: 'Csak a kijelölés',
+  aiScopeOnlyOnTitle:
+    'Csak a kijelölés bekapcsolva: csak a kijelölés kerül elküldésre, a dokumentum többi része és a korábbi üzenetek nélkül, és csak az módosítható',
+  aiScopeOnlyOffTitle:
+    'Csak a kijelölés küldése: a dokumentum többi része és a korábbi üzenetek nélkül, a módosítások a kijelölésen belül maradnak',
+  aiScopeOnlyQuote: 'Csak a kijelölés: {words} szó',
   aiAskBtn: 'AI kérdezése',
   aiAskTitle: 'AI kérdezése a kijelölésről',
   aiAskEditTitle: 'Sorban álló utasítás szerkesztése',
@@ -158,6 +165,8 @@ export const hu = {
     '{blocks} blokk érkezett, mielőtt az írás leállt. Ezt a részt megtartod vagy elveted?',
   aiPartialAdopt: 'Megtartás',
   aiPartialDiscard: 'Elvetés',
+  aiSumProtectedBlocked: 'Nem lett alkalmazva: a dokumentum a szerkeszthető részeken kívül védett',
+  aiSumScopeBlocked: 'Nincs alkalmazva: a kijelölésen kívül esik',
   aiSumInsertedBlocks: 'Beszúrva: {count} blokk',
   aiSumCreateDocument: 'Új dokumentum létrehozása',
   aiSumCreatedDocument: 'Létrehozva: {name}',

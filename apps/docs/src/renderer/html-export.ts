@@ -261,6 +261,9 @@ function styleDecls(cs: CSSStyleDeclaration, o: StyleOpts): string[] {
     if (radius && !isZero(radius)) out.push(`border-radius:${radius}`)
   }
   if (!isTransparent(cs.backgroundColor)) out.push(`background-color:${cs.backgroundColor}`)
+  // a picture cut at an exact line's top (styles.css .doc-lh-exact) is cut in the file too
+  const clip = cs.getPropertyValue('clip-path')
+  if (clip && clip !== 'none') out.push(`clip-path:${clip}`)
   if (cs.backgroundImage && cs.backgroundImage !== 'none') {
     out.push(`background-image:${cs.backgroundImage}`)
     out.push(`background-size:${cs.backgroundSize}`)
@@ -291,6 +294,12 @@ function styleDecls(cs: CSSStyleDeclaration, o: StyleOpts): string[] {
     o.tag === 'th' ||
     display === 'inline-block' ||
     o.positioned
+  if (o.tag === 'img') {
+    // the part of the picture its file shows, or layers standing in for the src
+    const viewBox = cs.getPropertyValue('object-view-box')
+    if (viewBox && viewBox !== 'none') out.push(`object-view-box:${viewBox}`)
+    if (cs.objectFit === 'none') out.push('object-fit:none', `object-position:${cs.objectPosition}`)
+  }
   if (o.tag !== 'img') {
     if ((sized || o.authoredWidth) && cs.width && cs.width !== 'auto') out.push(`width:${cs.width}`)
     if ((o.tag === 'svg' || o.authoredHeight) && cs.height && cs.height !== 'auto') {

@@ -4,6 +4,7 @@ import type { RenderSlide } from '@genoffice/pptx-render'
 import {
   inkNodeHitTest,
   inkNodesOf,
+  inkSourceIds,
   isPenKind,
   strokeLayers,
   strokePathD,
@@ -11,9 +12,11 @@ import {
   type InkStroke,
   type InkTool,
 } from './ink'
+import { CANVAS_COLORS } from './canvas-colors'
+import { ERASER_RADIUS, type EraserKind } from './ink-erase'
 
 /**
- * Transparent drawing layer over the slide (pen/highlighter/eraser). Sits above the Konva
+ * Transparent drawing layer over the slide (pen/highlighter/eraser/lasso). Sits above the Konva
  * canvas (inside .stage-rel) and mounts only while a drawing tool is active. Committed
  * strokes are rendered by Konva as regular images; this layer only draws the stroke in
  * progress, and on pen-up passes the whole stroke back to App (rasterize + IPC into the package).
@@ -30,13 +33,29 @@ interface InkOverlayProps {
   width: number
   /** Commit a stroke on pen-up (page px coordinates) */
   onCommit: (stroke: InkStroke) => void
-  /** Eraser hit: delete these elements (sourceId) */
-  onErase: (sourceIds: string[]) => void
+  /** Stroke Eraser hit: delete these elements (sourceId); `keep` is what else they held */
+  onErase: (sourceIds: string[], keep: InkStroke[]) => void
+  eraser: EraserKind
+  /** A part eraser was lifted: the path it swept (page px) */
+  onErasePath: (path: InkPoint[]) => void
+  /** Lasso Select was lifted: the loop drawn (page px) */
+  onLasso: (loop: InkPoint[]) => void
 }
 
-const ERASER_RADIUS = 6
-
-export function InkOverlay({ slide, tool, color, width, onCommit, onErase }: InkOverlayProps) {
+export function InkOverlay({
+  slide,
+  tool,
+  color,
+  width,
+  onCommit,
+  onErase,
+  eraser,
+  onErasePath,
+  onLasso,
+}: InkOverlayProps) {
+  // a part eraser and the lasso act when lifted; the path shows what they will take
+  const gesture =
+    tool === 'lasso' ? 'lasso' : tool === 'eraser' && eraser !== 'stroke' ? 'erase' : null
   const overlayRef = useRef<HTMLDivElement>(null)
   const [livePoints, setLivePoints] = useState<InkPoint[] | null>(null)
   const drawingRef = useRef<InkPoint[] | null>(null)
@@ -51,14 +70,16 @@ export function InkOverlay({ slide, tool, color, width, onCommit, onErase }: Ink
 
   const eraseAt = useCallback(
     (point: InkPoint) => {
-      const hits: string[] = []
-      for (const entry of inkNodesOf(slide)) {
-        if (erasedRef.current.has(entry.node.sourceId)) continue
-        if (inkNodeHitTest(entry, point, ERASER_RADIUS)) hits.push(entry.node.sourceId)
-      }
-      if (hits.length > 0) {
+      const entries = inkNodesOf(slide).filter((e) => !erasedRef.current.has(e.node.sourceId))
+      const hit = entries.filter((entry) => inkNodeHitTest(entry, point, ERASER_RADIUS.stroke))
+      if (hit.length > 0) {
+        const hits = inkSourceIds(hit)
         for (const id of hits) erasedRef.current.add(id)
-        onErase(hits)
+        const keep = entries.filter((e) => hits.includes(e.node.sourceId) && !hit.includes(e))
+        onErase(
+          hits,
+          keep.flatMap((e) => (e.page ? [e.page] : [])),
+        )
       }
     },
     [slide, onErase],
@@ -69,7 +90,7 @@ export function InkOverlay({ slide, tool, color, width, onCommit, onErase }: Ink
     // no preventDefault: the ribbon dismisses its popups on bubbled mousedown
     ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
     const point = localPoint(e)
-    if (tool === 'eraser') {
+    if (tool === 'eraser' && !gesture) {
       erasedRef.current = new Set()
       drawingRef.current = [] // Non-null marks "eraser drag in progress"
       eraseAt(point)
@@ -82,7 +103,7 @@ export function InkOverlay({ slide, tool, color, width, onCommit, onErase }: Ink
   const onPointerMove = (e: ReactPointerEvent) => {
     if (!drawingRef.current) return
     const point = localPoint(e)
-    if (tool === 'eraser') {
+    if (tool === 'eraser' && !gesture) {
       eraseAt(point)
       return
     }
@@ -96,16 +117,19 @@ export function InkOverlay({ slide, tool, color, width, onCommit, onErase }: Ink
   const onPointerUp = () => {
     const points = drawingRef.current
     drawingRef.current = null
-    if (!isPenKind(tool)) return
+    if (!isPenKind(tool) && !gesture) return
     setLivePoints(null)
     if (!points || points.length === 0) return
-    onCommit({ tool, color, width, points })
+    if (gesture === 'lasso') onLasso(points)
+    else if (gesture === 'erase') onErasePath(points)
+    else if (isPenKind(tool)) onCommit({ tool, color, width, points })
   }
 
   return (
     <div
       ref={overlayRef}
       className={`ink-overlay ink-active ink-tool-${tool}`}
+      data-eraser={tool === 'eraser' ? eraser : undefined}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -126,6 +150,25 @@ export function InkOverlay({ slide, tool, color, width, onCommit, onErase }: Ink
               strokeLinejoin="round"
             />
           ))}
+        {livePoints && gesture === 'erase' && (
+          <path
+            d={strokePathD(livePoints)}
+            stroke={CANVAS_COLORS.inkGesture.eraser}
+            strokeWidth={ERASER_RADIUS[eraser] * 2}
+            fill="none"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+        {livePoints && gesture === 'lasso' && (
+          <path
+            d={`${strokePathD(livePoints)} Z`}
+            stroke={CANVAS_COLORS.inkGesture.lasso}
+            strokeWidth={1.5}
+            strokeDasharray="5 4"
+            fill="none"
+          />
+        )}
       </svg>
     </div>
   )

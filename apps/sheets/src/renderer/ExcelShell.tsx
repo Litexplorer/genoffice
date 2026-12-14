@@ -5,6 +5,7 @@ import {
   Dropdown,
   SHAPE_GALLERY_GROUPS,
   ShapePreview,
+  RibbonEdgeScroll,
   useDismissablePopover,
   useRibbonCollapse,
   aiPanelInitiallyOpen,
@@ -58,7 +59,7 @@ import {
   numberFormatCategories,
 } from './number-format'
 import { setContextMenuCommandSink, registerPasteSpecialOpener } from './cell-context-menu'
-import { numberFormatLabel, type SelectionFormat } from './selection-format'
+import { alignmentEcho, numberFormatLabel, type SelectionFormat } from './selection-format'
 import { fontFamilyGroups, useSystemFontFamilies } from './system-fonts'
 import {
   isFormulaBarKeyTarget,
@@ -74,6 +75,7 @@ import {
 } from './excel-format-shortcuts'
 import { isModalOpen, resolveGlobalShortcut } from './global-shortcuts'
 import { stepFontSize } from './font-size-ladder'
+import { installRibbonFit } from './ribbon-fit'
 import { scrollRibbonOnWheel } from './ribbon-wheel'
 
 import type { ChartSeriesVisualState } from '@genoffice/xlsx-gateway/domain/chart-visual'
@@ -117,6 +119,7 @@ import { SubtotalDialog, type SubtotalConfig } from './SubtotalDialog'
 import { ConsolidateDialog } from './ConsolidateDialog'
 import type { ConsolidateConfig } from './consolidate'
 import { HeaderFooterDialog, type HeaderFooterResult } from './HeaderFooterDialog'
+import { PageLayoutView, type PageLayoutResult } from './PageLayoutView'
 import type { PrintPreviewHost } from './page-layout-actions'
 import { PrintDialog } from './PrintDialog'
 import type { HeaderFooterParts } from './edit-journal'
@@ -125,6 +128,7 @@ import type { SelectedTableRibbon } from './table-design-actions'
 import type { TableOptionKey } from './table-design'
 import { builtinTablePalette, tableStyleNames, type TableStyleFamily } from './table-styles'
 import { STATUS_BAR_FUNCS, type StatusBarFunc } from './status-bar-stats'
+import type { CellMode } from './cell-mode'
 import { SHEET_ZOOM_MAX, SHEET_ZOOM_MIN, clampZoomPercent } from './zoom-range'
 import { ZoomDialog } from './ZoomDialog'
 
@@ -296,6 +300,8 @@ interface ExcelShellProps {
   readonly onIsCellEditing: () => boolean
   /// Left side of the status bar (ready / streaming / AI progress messages).
   readonly statusMessage: string
+  /// Excel's status-bar mode: Ready / Enter / Edit
+  readonly cellMode?: CellMode
   readonly emptyCsvNotice: boolean
   readonly onOpenWorkbook: () => void
   readonly onDismissEmptyCsvNotice: () => void
@@ -356,6 +362,17 @@ interface ExcelShellProps {
   readonly formulaBarVisible: boolean
   /// Cross-highlight ("reading mode") of the active row/column, echoed by the View checkbox.
   readonly crossHighlightVisible: boolean
+  /// View ▸ Split on for the active sheet, echoed by its button.
+  readonly splitActive: boolean
+  /// View ▸ Page Layout on, and its Ruler toggle.
+  readonly pageLayoutView: boolean
+  readonly showRuler: boolean
+  /// The active sheet laid out as pages while Page Layout is on (null: laying out).
+  readonly pageLayoutResult: PageLayoutResult | null
+  readonly pageLayoutActiveCell: { row: number; column: number } | null
+  readonly onGetGridCanvas: () => HTMLElement | null
+  readonly onPageLayoutSelectCell: (row: number, column: number) => void
+  readonly onPageLayoutOpenCell: (row: number, column: number) => void
   /// Allow-edit ranges of the active sheet, read when the dialog opens.
   readonly onGetProtectedRanges: () => {
     ranges: readonly {
@@ -510,6 +527,14 @@ export function ExcelShell({
   spellcheckOn,
   formulaBarVisible,
   crossHighlightVisible,
+  splitActive,
+  pageLayoutView,
+  showRuler,
+  pageLayoutResult,
+  pageLayoutActiveCell,
+  onGetGridCanvas,
+  onPageLayoutSelectCell,
+  onPageLayoutOpenCell,
   onGetProtectedRanges,
   onApplyProtectedRanges,
   onGetDefinedNames,
@@ -555,6 +580,7 @@ export function ExcelShell({
   onIsCellEditing,
   openingWorkbook,
   statusMessage,
+  cellMode = 'ready',
   emptyCsvNotice,
   onOpenWorkbook,
   onDismissEmptyCsvNotice,
@@ -609,6 +635,12 @@ export function ExcelShell({
     window.addEventListener('wheel', scrollRibbonOnWheel, { passive: false })
     return () => window.removeEventListener('wheel', scrollRibbonOnWheel)
   }, [])
+  // Tight metrics, then icon-only groups from the right, only when the band would scroll
+  const ribbonRoot = collapse.rootRef
+  useEffect(() => {
+    const header = ribbonRoot.current
+    return header ? installRibbonFit(header) : undefined
+  }, [ribbonRoot])
   useEffect(() => {
     rememberAiPanelOpen('ai-sheets-show-ai', isCopilotOpen)
   }, [isCopilotOpen])
@@ -999,6 +1031,10 @@ export function ExcelShell({
           spellcheckOn={spellcheckOn}
           formulaBarVisible={formulaBarVisible}
           crossHighlightVisible={crossHighlightVisible}
+          splitActive={splitActive}
+          pageLayoutView={pageLayoutView}
+          showRuler={showRuler}
+          zoomPercent={zoomPercent}
           pageLayout={pageLayout}
           selectedChart={selectedChart}
           selectedShape={selectedShape}
@@ -1027,6 +1063,7 @@ export function ExcelShell({
           aiOpen={isCopilotOpen}
           onAiToggle={() => setIsCopilotOpen((open) => !open)}
         />
+        <RibbonEdgeScroll />
       </header>
 
       {/* AI panel docks on the left, full height under the ribbon (unified with docs) */}
@@ -1070,6 +1107,19 @@ export function ExcelShell({
         <div className="sheet-main">
           <section className="workbook-area">
             <div id="univer-container" className="spreadsheet" />
+            {pageLayoutView && (
+              <PageLayoutView
+                result={pageLayoutResult}
+                zoomPercent={zoomPercent}
+                showRuler={showRuler}
+                showGridlines={pageLayout.showGridlines}
+                activeCell={pageLayoutActiveCell}
+                getCanvas={onGetGridCanvas}
+                onSelectCell={onPageLayoutSelectCell}
+                onOpenCell={onPageLayoutOpenCell}
+                onEditHeaderFooter={() => setShowHeaderFooter(true)}
+              />
+            )}
             {emptyCsvNotice && (
               <div className="csv-empty-notice" role="status">
                 <span>{t('appCsvEmpty')}</span>
@@ -1102,6 +1152,7 @@ export function ExcelShell({
           {/* Status bar spans the sheet column only — the AI dock keeps the full window height (unified with docs/slides). */}
           <footer className="status-bar" onContextMenu={openStatsMenu}>
             <div className="status-left">
+              <span className="status-mode">{t(CELL_MODE_LABEL[cellMode])}</span>
               {/* Formula view is per sheet and survives a save, so a sheet can
                   open showing formulas instead of values. Say so in the status
                   bar: the one-off toast that announced the switch is gone by
@@ -1126,22 +1177,28 @@ export function ExcelShell({
                   role="radio"
                   data-tip={t('appNormalViewTip')}
                   aria-label={t('appNormalViewTip')}
-                  aria-checked={pageLayout.pageBreakPreview !== true}
-                  onClick={() => {
-                    if (pageLayout.pageBreakPreview === true) onCommand('toggle-page-break-preview')
-                  }}
+                  aria-checked={!pageLayoutView && pageLayout.pageBreakPreview !== true}
+                  onClick={() => onCommand('view-normal')}
                 >
                   ▦
                 </button>
                 <button
                   className="view-btn"
                   role="radio"
+                  data-tip={t('appPageLayoutViewTitle')}
+                  aria-label={t('appPageLayoutViewTitle')}
+                  aria-checked={pageLayoutView}
+                  onClick={() => onCommand('view-page-layout')}
+                >
+                  ▤
+                </button>
+                <button
+                  className="view-btn"
+                  role="radio"
                   data-tip={t('appPageBreakPreviewTip')}
                   aria-label={t('appPageBreakPreviewTip')}
-                  aria-checked={pageLayout.pageBreakPreview === true}
-                  onClick={() => {
-                    if (pageLayout.pageBreakPreview !== true) onCommand('toggle-page-break-preview')
-                  }}
+                  aria-checked={!pageLayoutView && pageLayout.pageBreakPreview === true}
+                  onClick={() => onCommand('view-page-break-preview')}
                 >
                   ┆
                 </button>
@@ -1376,6 +1433,8 @@ export function ExcelShell({
         <QueriesDialog
           load={onReadWorkbookQueries}
           onGo={onGoToReference}
+          refreshable={queryConnections}
+          onRefresh={(connectionId) => onCommand(`query-refresh:${connectionId}`)}
           onClose={() => setShowQueries(false)}
         />
       )}
@@ -1987,6 +2046,10 @@ function Ribbon({
   spellcheckOn,
   formulaBarVisible,
   crossHighlightVisible,
+  splitActive,
+  pageLayoutView,
+  showRuler,
+  zoomPercent,
   pageLayout,
   selectedChart,
   selectedShape,
@@ -2015,6 +2078,10 @@ function Ribbon({
   /// View > Show echo for the formula bar toggle (app-level, not per sheet).
   readonly formulaBarVisible: boolean
   readonly crossHighlightVisible: boolean
+  readonly splitActive: boolean
+  readonly pageLayoutView: boolean
+  readonly showRuler: boolean
+  readonly zoomPercent: number
   readonly pageLayout: PageLayoutEcho
   readonly selectedChart: SelectedChartRibbon | null
   readonly selectedShape: SelectedShapeRibbon | null
@@ -2037,11 +2104,13 @@ function Ribbon({
   readonly onRefreshPivot: () => string | null
   readonly onIsSelectionInPivot: () => boolean
 }): React.JSX.Element {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const [fontColor, setFontColor] = useState('#C00000')
   const [fillColor, setFillColor] = useState('#FFF2CC')
   const [borderColor, setBorderColor] = useState('#000000')
   const { families: systemFontFamilies, load: loadSystemFonts } = useSystemFontFamilies()
+  // the selection's alignment, pressed on the Alignment group as in Excel
+  const alignEcho = alignmentEcho(selectionFormat)
   // Large menu button: a native select stretched invisibly over the tool,
   // each option carrying its full command string.
   const largeMenu = (
@@ -2892,6 +2961,16 @@ function Ribbon({
               {t('appPrintCheck')}
             </button>
           </div>
+          <div className="check-column">
+            <button
+              className="check-item"
+              data-tip={t('appRightToLeft')}
+              onClick={() => onCommand('toggle-right-to-left')}
+            >
+              <i className="check-box">{pageLayout.rightToLeft ? '✓' : ''}</i>
+              {t('appSheetRightToLeft')}
+            </button>
+          </div>
         </RibbonGroup>
       </div>
     )
@@ -3281,24 +3360,39 @@ function Ribbon({
             label={t('appNormalView')}
             detail={t('appCurrentViewTitle')}
             symbol="▦"
-            active={pageLayout.pageBreakPreview !== true}
-            onClick={() => {
-              if (pageLayout.pageBreakPreview === true) onCommand('toggle-page-break-preview')
-            }}
+            active={!pageLayoutView && pageLayout.pageBreakPreview !== true}
+            onClick={() => onCommand('view-normal')}
           />
           <RibbonButton
             large
             label={t('appPageBreakPreview')}
             detail={t('appPageBreakPreviewTitle')}
             symbol="┆"
-            active={pageLayout.pageBreakPreview === true}
-            onClick={() => {
-              if (pageLayout.pageBreakPreview !== true) onCommand('toggle-page-break-preview')
-            }}
+            active={!pageLayoutView && pageLayout.pageBreakPreview === true}
+            onClick={() => onCommand('view-page-break-preview')}
+          />
+          <RibbonButton
+            large
+            label={t('appPageLayoutView')}
+            detail={t('appPageLayoutViewTitle')}
+            symbol="▤"
+            active={pageLayoutView}
+            onClick={() => onCommand('view-page-layout')}
           />
         </RibbonGroup>
+        {/* Excel's Show group: Ruler, Gridlines and Formula Bar in one column,
+            Headings and Focus Cell in the next */}
         <RibbonGroup label={t('appGroupShow')}>
           <div className="check-column check-column-view">
+            <button
+              className="check-item"
+              data-tip={t('appRulerTip')}
+              disabled={!pageLayoutView}
+              onClick={() => onCommand('toggle-ruler')}
+            >
+              <i className="check-box">{showRuler ? '✓' : ''}</i>
+              {t('appRuler')}
+            </button>
             <button
               className="check-item"
               data-tip={t('appGridlines')}
@@ -3325,15 +3419,7 @@ function Ribbon({
             </button>
             <button
               className="check-item"
-              data-tip={t('appRightToLeft')}
-              onClick={() => onCommand('toggle-right-to-left')}
-            >
-              <i className="check-box">{pageLayout.rightToLeft ? '✓' : ''}</i>
-              {t('appRightToLeft')}
-            </button>
-            <button
-              className="check-item"
-              data-tip={t('appCrossHighlight')}
+              data-tip={t('appFocusCellTip')}
               onClick={() => onCommand('toggle-cross-highlight')}
             >
               <i className="check-box">{crossHighlightVisible ? '✓' : ''}</i>
@@ -3342,21 +3428,21 @@ function Ribbon({
           </div>
         </RibbonGroup>
         <RibbonGroup label={t('appZoomLabel')}>
-          {largeMenu(t('appZoomLabel'), '🔍', t('appZoomSheetTitle'), [
-            { value: 'zoom:50', label: '50%' },
-            { value: 'zoom:75', label: '75%' },
-            { value: 'zoom:100', label: '100%' },
-            { value: 'zoom:125', label: '125%' },
-            { value: 'zoom:150', label: '150%' },
-            { value: 'zoom:200', label: '200%' },
-          ])}
-          <RibbonButton
-            large
-            label="100%"
-            detail={t('appResetZoom')}
-            symbol="⊙"
-            onClick={() => onCommand('zoom-reset')}
-          />
+          <div className="row-stack zoom-stack">
+            <ZoomBox
+              percent={zoomPercent}
+              label={t('appZoomLabel')}
+              onCommit={(percent) => onCommand(`zoom:${percent}`)}
+            />
+            <button
+              className="styles-row as-button"
+              data-tip={t('appResetZoom')}
+              onClick={() => onCommand('zoom-reset')}
+            >
+              <ToolSymbol symbol="⊙" />
+              {t('appZoomTo100')}
+            </button>
+          </div>
           <RibbonButton
             large
             label={t('appZoomToSelection')}
@@ -3372,6 +3458,20 @@ function Ribbon({
             { value: 'freeze-first-col', label: t('appFreezeFirstCol') },
             { value: 'unfreeze', label: t('appUnfreeze') },
           ])}
+          {/* Split as a tall button beside Freeze Panes, pressed while on */}
+          <button
+            className={`ribbon-tool as-button large${splitActive ? ' is-current' : ''}`}
+            aria-pressed={splitActive}
+            data-tip={t('appSplitTip')}
+            onClick={() => onCommand('toggle-split')}
+          >
+            <span className="tool-icon-row">
+              <ToolSymbol symbol="⊞" />
+            </span>
+            <span>
+              <strong>{t('appSplit')}</strong>
+            </span>
+          </button>
         </RibbonGroup>
       </div>
     )
@@ -3395,17 +3495,21 @@ function Ribbon({
             symbol="🧮"
             onClick={() => onCommand('workbook-statistics')}
           />
-          <div className="row-stack">
-            <button
-              className="styles-row as-button"
-              aria-pressed={spellcheckOn}
-              data-tip={t('appSpellToggleTip')}
-              onClick={() => onCommand('spellcheck-toggle')}
-            >
-              <ToolSymbol symbol={spellcheckOn ? '✓' : '○'} />
-              {t('appSpellToggle')}
-            </button>
-          </div>
+          {/* A tall toggle like its neighbours, pressed while on (it was the
+              one small icon-beside-label row in a group of tall buttons). */}
+          <button
+            className={`ribbon-tool as-button large${spellcheckOn ? ' is-current' : ''}`}
+            aria-pressed={spellcheckOn}
+            data-tip={t('appSpellToggleTip')}
+            onClick={() => onCommand('spellcheck-toggle')}
+          >
+            <span className="tool-icon-row">
+              <ToolSymbol symbol="﹏" />
+            </span>
+            <span>
+              <strong>{t('appSpellToggle')}</strong>
+            </span>
+          </button>
         </RibbonGroup>
         <RibbonGroup label={t('appGroupLanguage')}>
           <div className="ribbon-tool large" data-tip={t('appTranslateTitle')}>
@@ -3518,7 +3622,7 @@ function Ribbon({
   const fontSizes = [9, 10, 11, 12, 14, 16, 18, 22, 26]
   const echoFamily = selectionFormat?.fontFamily ?? 'Aptos'
   const echoSize = selectionFormat?.fontSize ?? 11
-  const fontGroups = fontFamilyGroups(systemFontFamilies, echoFamily)
+  const fontGroups = fontFamilyGroups(lang, systemFontFamilies, echoFamily)
   const familyOptions = [
     ...fontGroups.common.map((family) => ({ value: family, label: family })),
     ...fontGroups.system.map((family, index) => ({
@@ -3711,13 +3815,16 @@ function Ribbon({
             </button>
             <button
               data-tip={t('appUnderline')}
-              className={selectionFormat?.underline ? 'is-active' : ''}
+              className={
+                selectionFormat?.underline && !selectionFormat.doubleUnderline ? 'is-active' : ''
+              }
               onClick={() => onCommand('underline')}
             >
               <u>U</u>
             </button>
             <button
               data-tip={t('appDoubleUnderline')}
+              className={selectionFormat?.doubleUnderline ? 'is-active' : ''}
               onClick={() => onCommand('underline:double')}
             >
               <u style={{ textDecorationStyle: 'double' }}>D</u>
@@ -3821,11 +3928,15 @@ function Ribbon({
         </div>
       </RibbonGroup>
       <RibbonGroup label={t('appGroupAlignment')}>
+        {/* Rows of near-equal length: vertical alignment, wrap and the indent
+            steps above; horizontal alignment, orientation and merge below. */}
         <div className="ribbon-rows">
           <div className="inline-tools alignment-tools">
             <button
               data-tip={t('appTopAlign')}
               aria-label={t('appTopAlign')}
+              className={alignEcho.vertical === 'top' ? 'is-active' : ''}
+              aria-pressed={alignEcho.vertical === 'top'}
               onClick={() => onCommand('valign:top')}
             >
               <ToolSymbol symbol="⤒" />
@@ -3833,6 +3944,8 @@ function Ribbon({
             <button
               data-tip={t('appMiddleAlign')}
               aria-label={t('appMiddleAlign')}
+              className={alignEcho.vertical === 'center' ? 'is-active' : ''}
+              aria-pressed={alignEcho.vertical === 'center'}
               onClick={() => onCommand('valign:middle')}
             >
               <ToolSymbol symbol="↕" />
@@ -3840,6 +3953,8 @@ function Ribbon({
             <button
               data-tip={t('appBottomAlign')}
               aria-label={t('appBottomAlign')}
+              className={alignEcho.vertical === 'bottom' ? 'is-active' : ''}
+              aria-pressed={alignEcho.vertical === 'bottom'}
               onClick={() => onCommand('valign:bottom')}
             >
               <ToolSymbol symbol="⤓" />
@@ -3847,48 +3962,10 @@ function Ribbon({
             <button
               data-tip={t('dlgFcWrapText')}
               aria-label={t('dlgFcWrapText')}
-              className={selectionFormat?.wrap ? 'is-active' : ''}
+              className={selectionFormat?.wrap ? 'labeled is-active' : 'labeled'}
               onClick={() => onCommand('wrap')}
             >
-              <ToolSymbol symbol="↩" />
-            </button>
-            <MenuSelect
-              className="select-like compact"
-              label="Orientation"
-              data-tip={t('dlgFcOrientation')}
-              display={<ToolSymbol symbol="⤴" />}
-              options={[
-                { value: '45', label: t('appAngleCcw') },
-                { value: '-45', label: t('appAngleCw') },
-                { value: 'vertical', label: t('appVerticalText') },
-                { value: '90', label: t('appRotateUp') },
-                { value: '-90', label: t('appRotateDown') },
-                { value: '0', label: t('appClearRotation') },
-              ]}
-              onPick={(value) => onCommand(`rotate:${value}`)}
-            />
-          </div>
-          <div className="inline-tools alignment-tools">
-            <button
-              data-tip={t('appAlignLeft')}
-              aria-label={t('appAlignLeft')}
-              onClick={() => onCommand('align:left')}
-            >
-              <ToolSymbol symbol="≡" />
-            </button>
-            <button
-              data-tip={t('appAlignCenter')}
-              aria-label={t('appAlignCenter')}
-              onClick={() => onCommand('align:center')}
-            >
-              <ToolSymbol symbol="≣" />
-            </button>
-            <button
-              data-tip={t('appAlignRight')}
-              aria-label={t('appAlignRight')}
-              onClick={() => onCommand('align:right')}
-            >
-              <ToolSymbol symbol="☰" />
+              <ToolSymbol symbol="↩" /> {t('dlgFcWrapText')}
             </button>
             <button
               data-tip={t('appDecreaseIndent')}
@@ -3906,6 +3983,50 @@ function Ribbon({
             >
               <ToolSymbol symbol="⇥" />
             </button>
+          </div>
+          <div className="inline-tools alignment-tools">
+            <button
+              data-tip={t('appAlignLeft')}
+              aria-label={t('appAlignLeft')}
+              className={alignEcho.horizontal === 'left' ? 'is-active' : ''}
+              aria-pressed={alignEcho.horizontal === 'left'}
+              onClick={() => onCommand('align:left')}
+            >
+              <ToolSymbol symbol="≡" />
+            </button>
+            <button
+              data-tip={t('appAlignCenter')}
+              aria-label={t('appAlignCenter')}
+              className={alignEcho.horizontal === 'center' ? 'is-active' : ''}
+              aria-pressed={alignEcho.horizontal === 'center'}
+              onClick={() => onCommand('align:center')}
+            >
+              <ToolSymbol symbol="≣" />
+            </button>
+            <button
+              data-tip={t('appAlignRight')}
+              aria-label={t('appAlignRight')}
+              className={alignEcho.horizontal === 'right' ? 'is-active' : ''}
+              aria-pressed={alignEcho.horizontal === 'right'}
+              onClick={() => onCommand('align:right')}
+            >
+              <ToolSymbol symbol="☰" />
+            </button>
+            <MenuSelect
+              className="select-like compact"
+              label="Orientation"
+              data-tip={t('dlgFcOrientation')}
+              display={<ToolSymbol symbol="⤴" />}
+              options={[
+                { value: '45', label: t('appAngleCcw') },
+                { value: '-45', label: t('appAngleCw') },
+                { value: 'vertical', label: t('appVerticalText') },
+                { value: '90', label: t('appRotateUp') },
+                { value: '-90', label: t('appRotateDown') },
+                { value: '0', label: t('appClearRotation') },
+              ]}
+              onPick={(value) => onCommand(`rotate:${value}`)}
+            />
             <MenuSelect
               className="select-like compact"
               label="Merge cells"
@@ -4026,17 +4147,9 @@ function Ribbon({
         </div>
       </RibbonGroup>
       <RibbonGroup label={t('appGroupCells')}>
+        {/* Two level rows like the groups beside it: insert on top, the matching
+            delete right below, and the two format entries closing each row. */}
         <div className="ribbon-rows">
-          <button
-            className="styles-row as-button"
-            data-tip={t('appFormatCells')}
-            data-tip-kbd={platformShortcuts('⌘1')}
-            onClick={() => onCommand('format-cells')}
-          >
-            <ToolSymbol symbol="🎨" />
-            {t('appFormatCells')} {platformShortcuts('⌘1')}
-            <CaretIcon />
-          </button>
           <div className="inline-tools cell-tools">
             <button
               data-tip={t('appInsertRow')}
@@ -4046,25 +4159,11 @@ function Ribbon({
               <ToolSymbol symbol="⤒" />
             </button>
             <button
-              data-tip={t('appDeleteRow')}
-              aria-label={t('appDeleteRow')}
-              onClick={() => onCommand('delete-row-here')}
-            >
-              <ToolSymbol symbol="⤓" />
-            </button>
-            <button
               data-tip={t('appInsertCol')}
               aria-label={t('appInsertCol')}
               onClick={() => onCommand('insert-col-here')}
             >
               <ToolSymbol symbol="⇤" />
-            </button>
-            <button
-              data-tip={t('appDeleteCol')}
-              aria-label={t('appDeleteCol')}
-              onClick={() => onCommand('delete-col-here')}
-            >
-              <ToolSymbol symbol="⇥" />
             </button>
             <button
               data-tip={t('appInsertCells')}
@@ -4073,6 +4172,30 @@ function Ribbon({
               onClick={() => onCommand('insert-cells')}
             >
               <ToolSymbol symbol="⊞" />
+            </button>
+            <button
+              className="labeled"
+              data-tip={t('appFormatCells')}
+              data-tip-kbd={platformShortcuts('⌘1')}
+              onClick={() => onCommand('format-cells')}
+            >
+              <ToolSymbol symbol="🎨" /> {t('appFormatCells')}
+            </button>
+          </div>
+          <div className="inline-tools cell-tools">
+            <button
+              data-tip={t('appDeleteRow')}
+              aria-label={t('appDeleteRow')}
+              onClick={() => onCommand('delete-row-here')}
+            >
+              <ToolSymbol symbol="⤓" />
+            </button>
+            <button
+              data-tip={t('appDeleteCol')}
+              aria-label={t('appDeleteCol')}
+              onClick={() => onCommand('delete-col-here')}
+            >
+              <ToolSymbol symbol="⇥" />
             </button>
             <button
               data-tip={t('appDeleteCells')}
@@ -4103,6 +4226,8 @@ function Ribbon({
         </div>
       </RibbonGroup>
       <RibbonGroup label={t('appGroupEditing')}>
+        {/* Rows of near-equal length: the three that change cell content above
+            (as in Excel's column), sorting and the find family below. */}
         <div className="ribbon-rows">
           <div className="inline-tools">
             <MenuSelect
@@ -4116,25 +4241,6 @@ function Ribbon({
               }
               options={autoSumOptions(t)}
               onPick={(value) => onCommand(`autofn:${value}`)}
-            />
-            <MenuSelect
-              className="select-like compact"
-              label="Sort & Filter"
-              data-tip={t('appGroupSortFilter')}
-              display={
-                <>
-                  <ToolSymbol symbol="⇅" /> {t('appGroupSortFilter')}
-                </>
-              }
-              options={[
-                { value: 'sort:asc', label: t('appSortAToZ') },
-                { value: 'sort:desc', label: t('appSortZToA') },
-                { value: 'sort-custom-open', label: t('appCustomSort') },
-                { value: 'filter-toggle', label: t('appFilter') },
-                { value: 'filter-clear', label: t('appClearFilterTitle') },
-                { value: 'filter-reapply', label: t('appReapplyTitle') },
-              ]}
-              onPick={(value) => onCommand(value)}
             />
             <MenuSelect
               className="select-like compact"
@@ -4175,6 +4281,25 @@ function Ribbon({
             />
           </div>
           <div className="inline-tools">
+            <MenuSelect
+              className="select-like compact"
+              label="Sort & Filter"
+              data-tip={t('appGroupSortFilter')}
+              display={
+                <>
+                  <ToolSymbol symbol="⇅" /> {t('appGroupSortFilter')}
+                </>
+              }
+              options={[
+                { value: 'sort:asc', label: t('appSortAToZ') },
+                { value: 'sort:desc', label: t('appSortZToA') },
+                { value: 'sort-custom-open', label: t('appCustomSort') },
+                { value: 'filter-toggle', label: t('appFilter') },
+                { value: 'filter-clear', label: t('appClearFilterTitle') },
+                { value: 'filter-reapply', label: t('appReapplyTitle') },
+              ]}
+              onPick={(value) => onCommand(value)}
+            />
             <button
               className="labeled"
               data-tip={t('appFindTitle')}
@@ -4211,6 +4336,12 @@ function autoSumOptions(t: (key: StringKey) => string): { value: string; label: 
     { value: 'MAX', label: t('appFnMax') },
     { value: 'MIN', label: t('appFnMin') },
   ]
+}
+
+const CELL_MODE_LABEL: Record<CellMode, StringKey> = {
+  ready: 'appModeReady',
+  enter: 'appModeEnter',
+  edit: 'appModeEdit',
 }
 
 const STAT_LABEL: Record<StatusBarFunc, StringKey> = {
@@ -4548,6 +4679,82 @@ function NumberFormatSelect({
         if (category) onCommand(`format:${category.pattern}`)
       }}
     />
+  )
+}
+
+/// The Zoom group's percent box, as on Excel's View tab: type a percent and
+/// press Enter, or pick one of the presets. It shows the sheet's zoom while
+/// the user is not typing in it.
+const ZOOM_PRESETS = [400, 200, 150, 125, 100, 75, 50, 25] as const
+
+function ZoomBox({
+  percent,
+  label,
+  onCommit,
+}: {
+  readonly percent: number
+  readonly label: string
+  readonly onCommit: (percent: number) => void
+}): React.JSX.Element {
+  // what the user is typing; null shows the sheet's zoom. Kept in a ref as
+  // well: Enter and Escape blur the box, and the blur must see their outcome
+  // rather than the render's stale copy
+  const [draft, setDraftState] = useState<string | null>(null)
+  const draftRef = useRef<string | null>(null)
+  const setDraft = (value: string | null): void => {
+    draftRef.current = value
+    setDraftState(value)
+  }
+  const commit = (): void => {
+    const text = draftRef.current
+    setDraft(null)
+    if (text === null) return
+    const value = Number(text.replace(/[%\s]/g, '').replace(',', '.'))
+    if (Number.isFinite(value) && value > 0) onCommit(clampZoomPercent(Math.round(value)))
+  }
+  return (
+    <label className="zoom-box">
+      <span>{label}</span>
+      <input
+        type="text"
+        inputMode="numeric"
+        list="sheets-zoom-presets"
+        aria-label={label}
+        value={draft ?? `${percent}%`}
+        onFocus={(event) => {
+          setDraft(String(percent))
+          event.currentTarget.select()
+        }}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          // picking a preset from the list commits at once, as Excel's box does;
+          // typing the same text key by key waits for Enter
+          const inputType = (event.nativeEvent as InputEvent).inputType
+          if (
+            /^\d+%$/.test(event.target.value) &&
+            (inputType === undefined || inputType === 'insertReplacementText')
+          ) {
+            commit()
+          }
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            commit()
+            event.currentTarget.blur()
+          } else if (event.key === 'Escape') {
+            setDraft(null)
+            event.currentTarget.blur()
+          }
+        }}
+        onBlur={commit}
+      />
+      <datalist id="sheets-zoom-presets">
+        {ZOOM_PRESETS.map((preset) => (
+          <option key={preset} value={`${preset}%`} />
+        ))}
+      </datalist>
+    </label>
   )
 }
 

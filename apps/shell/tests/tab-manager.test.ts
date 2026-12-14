@@ -176,6 +176,16 @@ vi.mock('../../epub/src/main/epub-main', () => ({
   epubFileRenamed: () => {},
 }))
 
+const createWhiteboardView = vi.fn(() => makeFakeView())
+const whiteboardIsDirty = vi.fn(() => false)
+const requestWhiteboardClose = vi.fn(() => Promise.resolve(true))
+
+vi.mock('../../whiteboard/src/main/whiteboard-main', () => ({
+  createWhiteboardView: (...args: unknown[]) => createWhiteboardView(...(args as [])),
+  whiteboardIsDirty: (...args: unknown[]) => whiteboardIsDirty(...(args as [])),
+  requestWhiteboardClose: (...args: unknown[]) => requestWhiteboardClose(...(args as [])),
+}))
+
 import { TabManager } from '../src/main/tab-manager'
 import type { TabKind } from '../src/shared/tabs-api'
 
@@ -213,6 +223,12 @@ let manager: TabManager
 
 function lastCreatedView(factory: ReturnType<typeof vi.fn>): FakeView {
   return factory.mock.results.at(-1)!.value as FakeView
+}
+
+/** fire the view's once('did-finish-load') handlers, as its first page finishing would */
+function finishLoading(view: FakeView): void {
+  for (const [event, handler] of view.webContents.once.mock.calls)
+    if (event === 'did-finish-load') (handler as () => void)()
 }
 
 beforeEach(() => {
@@ -272,6 +288,16 @@ describe('opening tabs', () => {
     expect(manager.list().filter((t) => t.kind === 'help')).toHaveLength(1)
   })
 
+  it('drops a tab whose renderer died while its close prompt was still waiting', () => {
+    docsQueryDirty.mockImplementation(() => new Promise(() => {}))
+    const id = manager.openDocsTab()
+    void manager.closeTab(id)
+    expect(manager.closeTabWithoutPrompt(id)).toBe(false)
+    expect(manager.closeDeadTab(id)).toBe(true)
+    expect(manager.list().some((t) => t.id === id)).toBe(false)
+    expect(manager.closeDeadTab(id)).toBe(false)
+  })
+
   it('opens a docs tab, activates it, and attaches its view to the window', () => {
     const id = manager.openDocsTab()
     const tabs = manager.list()
@@ -301,6 +327,28 @@ describe('opening tabs', () => {
       'deck.pptx',
       'scan.pdf',
     ])
+  })
+
+  it('inserts a new Docs tab after the targeted Docs tab before publishing the order', () => {
+    const first = manager.openDocsTab('/tmp/a.docx')
+    const last = manager.openDocsTab('/tmp/b.docx')
+    const publishedOrders: string[][] = []
+    onChanged.mockImplementation(() => publishedOrders.push(manager.list().map((tab) => tab.id)))
+
+    const dropped = manager.openDocsTab('/tmp/résumé #1.docx', { afterTabId: first })
+
+    expect(publishedOrders).toEqual([['home', first, dropped, last]])
+    expect(manager.list().find((tab) => tab.active)?.id).toBe(dropped)
+  })
+
+  it('appends a dropped Docs tab when the targeted tab has closed', () => {
+    const closed = manager.openDocsTab('/tmp/closed.docx')
+    const remaining = manager.openDocsTab('/tmp/remaining.docx')
+    manager.closeTabWithoutPrompt(closed)
+
+    const dropped = manager.openDocsTab('/tmp/dropped.docx', { afterTabId: closed })
+
+    expect(manager.list().map((tab) => tab.id)).toEqual(['home', remaining, dropped])
   })
 
   it('uses module default titles for pathless tabs', () => {
@@ -350,6 +398,7 @@ describe('spare sheets view', () => {
       vi.advanceTimersByTime(3000)
       expect(createSheetsView).toHaveBeenCalledTimes(2)
       const spare = lastCreatedView(createSheetsView)
+      finishLoading(spare)
       expect(shellWindow.contentView.addChildView).toHaveBeenCalledWith(spare)
       expect(spare.setVisible).toHaveBeenLastCalledWith(false)
       expect(manager.list()).toHaveLength(2)
@@ -369,6 +418,42 @@ describe('spare sheets view', () => {
       expect(createSheetsView).toHaveBeenCalledTimes(3)
       expect(lastCreatedView(createSheetsView)).not.toBe(spare)
       expect(setActiveSheetsWebContents).toHaveBeenLastCalledWith(spare.webContents)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps a loading spare off the window so it cannot take keyboard focus', () => {
+    vi.useFakeTimers()
+    try {
+      manager.openSheetsTab()
+      vi.advanceTimersByTime(3000)
+      const spare = lastCreatedView(createSheetsView)
+      const attached = () =>
+        shellWindow.contentView.addChildView.mock.calls.some(([view]) => view === spare)
+      expect(attached()).toBe(false)
+      finishLoading(spare)
+      expect(attached()).toBe(true)
+      expect(spare.setVisible).toHaveBeenLastCalledWith(false)
+      expect(spare.webContents.focus).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('attaches a spare handed out before its page loaded, once', () => {
+    vi.useFakeTimers()
+    try {
+      manager.openSheetsTab()
+      vi.advanceTimersByTime(3000)
+      const spare = lastCreatedView(createSheetsView)
+      manager.openSheetsTab()
+      expect(shellWindow.contentView.addChildView).toHaveBeenCalledWith(spare)
+      finishLoading(spare)
+      const attaches = shellWindow.contentView.addChildView.mock.calls.filter(
+        ([view]) => view === spare,
+      )
+      expect(attaches).toHaveLength(1)
     } finally {
       vi.useRealTimers()
     }
@@ -422,6 +507,7 @@ describe('spare sheets view', () => {
       vi.advanceTimersByTime(3000)
       expect(createSheetsView).toHaveBeenCalledTimes(2)
       const spare = lastCreatedView(createSheetsView)
+      finishLoading(spare)
       manager.activateTab('home')
       expect(shellWindow.contentView.removeChildView).toHaveBeenCalledWith(spare)
       expect(spare.webContents.close).toHaveBeenCalledTimes(1)
@@ -617,6 +703,58 @@ describe('closing tabs', () => {
     expect(view.webContents.close).toHaveBeenCalledTimes(1)
   })
 
+  it('closes its active, background and spare renderers when the window closes', () => {
+    vi.useFakeTimers()
+    try {
+      manager.openDocsTab('/tmp/report.docx')
+      const docsView = lastCreatedView(createDocsView)
+      manager.openSheetsTab('/tmp/budget.xlsx')
+      const sheetsView = lastCreatedView(createSheetsView)
+      vi.runOnlyPendingTimers()
+      const spare = lastCreatedView(createSheetsView)
+      expect(spare).not.toBe(sheetsView)
+      finishLoading(spare)
+
+      shellWindow.isDestroyed.mockReturnValue(true)
+      const closedListeners = shellWindow.on.mock.calls
+        .filter(([event]) => event === 'closed')
+        .map(([, handler]) => handler as () => void)
+      for (const handler of closedListeners) handler()
+
+      expect(teardownDocsRenderer).toHaveBeenCalledWith(docsView.webContents)
+      for (const view of [docsView, sheetsView, spare]) {
+        expect(view.webContents.close).toHaveBeenCalledTimes(1)
+      }
+      expect(shellWindow.contentView.removeChildView).not.toHaveBeenCalled()
+      expect(manager.openFilePaths()).toEqual(['/tmp/report.docx', '/tmp/budget.xlsx'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resolves no active docs renderer once the window closed under an active docs tab', () => {
+    manager.openDocsTab('/tmp/report.docx')
+    const docsView = lastCreatedView(createDocsView)
+    const resolve = setActiveDocsResolver.mock.calls.at(-1)![0] as () => unknown
+    expect(resolve()).toBe(docsView.webContents)
+
+    shellWindow.isDestroyed.mockReturnValue(true)
+    for (const [event, handler] of shellWindow.on.mock.calls) {
+      if (event === 'closed') (handler as () => void)()
+    }
+
+    expect(() => resolve()).not.toThrow()
+    expect(resolve()).toBeNull()
+  })
+
+  it('resolves no active docs renderer once its webContents is destroyed', () => {
+    manager.openDocsTab('/tmp/report.docx')
+    const docsView = lastCreatedView(createDocsView)
+    const resolve = setActiveDocsResolver.mock.calls.at(-1)![0] as () => unknown
+    docsView.webContents.isDestroyed.mockReturnValue(true)
+    expect(resolve()).toBeNull()
+  })
+
   it('tears down the docs bookkeeping, then destroys the docs renderer on close', async () => {
     const id = manager.openDocsTab()
     const view = lastCreatedView(createDocsView)
@@ -789,6 +927,15 @@ describe('file path bookkeeping', () => {
         return lastCreatedView(createEpubView)
       },
     },
+    {
+      kind: 'whiteboard',
+      file: '/tmp/one.whiteboard',
+      renamed: '/tmp/two.whiteboard',
+      open: () => {
+        manager.openWhiteboardTab('/tmp/one.whiteboard')
+        return lastCreatedView(createWhiteboardView)
+      },
+    },
   ]
 
   it.each(RENAMABLE)('a rename reports the $kind view', (c) => {
@@ -804,6 +951,15 @@ describe('file path bookkeeping', () => {
     const tab = manager.list().find((t) => t.id === 't1')
     expect(tab?.filePath).toBe(c.renamed)
     expect(tab?.title).toBe('two' + c.file.slice(c.file.lastIndexOf('.')))
+  })
+
+  it('titles an imported Visio drawing without its extension, through a rename too', () => {
+    manager.openWhiteboardTab('/tmp/flow.vsdx')
+    const tab = () => manager.list().find((t) => t.id === 't1')
+    expect(tab()).toMatchObject({ title: 'flow', filePath: '/tmp/flow.vsdx' })
+    expect(manager.findWhiteboardTabByPath('/tmp/flow.vsdx')).toBe('t1')
+    manager.renameTabFile('/tmp/flow.vsdx', '/tmp/process.vsdx')
+    expect(tab()).toMatchObject({ title: 'process', filePath: '/tmp/process.vsdx' })
   })
 
   it('never claims the home tab, which has no file on disk', () => {

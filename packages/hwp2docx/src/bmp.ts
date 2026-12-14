@@ -51,7 +51,7 @@ export function bmpToPng(bytes: Uint8Array): Uint8Array | null {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const pixelOffset = view.getUint32(10, true)
   const headerSize = view.getUint32(14, true)
-  if (headerSize < 40) return null // OS/2 BITMAPCOREHEADER: not worth carrying
+  if (headerSize < 40 || headerSize > bytes.length - 14) return null // OS/2 BITMAPCOREHEADER or a header the file cannot hold: not worth carrying
   const width = view.getInt32(18, true)
   const rawHeight = view.getInt32(22, true)
   const bitCount = view.getUint16(28, true)
@@ -69,27 +69,32 @@ export function bmpToPng(bytes: Uint8Array): Uint8Array | null {
   if (pixelOffset + stride * height > bytes.length) return null
 
   let palette: Uint8Array | null = null
+  let paletteEntries = 0
   if (bitCount <= 8) {
     // biClrUsed is the file's word: never more entries than the bit count indexes
     const colors = Math.min(view.getUint32(46, true) || 1 << bitCount, 1 << bitCount)
     const start = 14 + headerSize
     palette = new Uint8Array(colors * 3)
-    for (let i = 0; i < colors && start + i * 4 + 2 < bytes.length; i++) {
+    // entries end where the pixels begin; past that the bytes are pixel data
+    const end = Math.min(pixelOffset, bytes.length)
+    for (let i = 0; i < colors && start + i * 4 + 4 <= end; i++) {
       palette[i * 3] = bytes[start + i * 4 + 2]
       palette[i * 3 + 1] = bytes[start + i * 4 + 1]
       palette[i * 3 + 2] = bytes[start + i * 4]
+      paletteEntries++
     }
   }
 
-  // 32-bit DIBs only carry alpha when some pixel actually uses it
-  let hasAlpha = false
-  if (bitCount === 32) {
+  // 32-bit DIBs only carry alpha when some pixel actually uses it. A declared
+  // alpha mask is the exception: fully transparent pixels are still alpha data,
+  // while mask-less BI_RGB files use the fourth byte as padding.
+  let hasAlpha = masks !== null && masks.a !== 0
+  // a mask layout only has alpha through its mask: the byte a zero mask leaves over is padding
+  if (bitCount === 32 && !masks) {
     for (let y = 0; y < height && !hasAlpha; y++) {
       const row = pixelOffset + y * stride
       for (let x = 0; x < width; x++) {
-        // a mask layout only has alpha through a mask, and bit 0 of a 0 mask is 0
-        const used = masks ? view.getUint32(row + x * 4, true) & masks.a : bytes[row + x * 4 + 3]
-        if (used !== 0) {
+        if (bytes[row + x * 4 + 3] !== 0) {
           hasAlpha = true
           break
         }
@@ -133,6 +138,9 @@ export function bmpToPng(bytes: Uint8Array): Uint8Array | null {
         const byte = bytes[srcRow + (bitIndex >> 3)]
         const shift = 8 - bitCount - (bitIndex & 7)
         const index = (byte >> shift) & ((1 << bitCount) - 1)
+        // A pixel naming a palette entry the file does not carry used to decode
+        // as an invented black colour, silently emitting a wrong picture.
+        if (index >= paletteEntries) return null
         r = palette![index * 3] ?? 0
         g = palette![index * 3 + 1] ?? 0
         b = palette![index * 3 + 2] ?? 0

@@ -26,6 +26,7 @@ import {
   type AnchorBlock,
   type AnchorPoint,
 } from './editor/margin-annotations'
+import { unobserved } from './editor/unobserved'
 
 /** an open comment thread's anchor, in clone flow coordinates; `no` is the
  *  Word print number (document order over all open threads — including
@@ -298,30 +299,74 @@ export interface CloneChild {
   mb: number
   /** zero-height marker (hidden bookmarks etc.): always kept, never worth pruning */
   zero: boolean
+  /** absolutely positioned or undisplayed (the gap cursor widget): kept, but no flow position to anchor a spacer on */
+  outOfFlow?: boolean
+  /** CSS float: takes no flow height, so a spacer after it starts at its static position */
+  float?: boolean
+  /** bottom of the block's floats when they hang below its box: the blocks beside them wrap */
+  reach?: number
+  /** extent of the block's drawings where they paint outside its box */
+  inkTop?: number
+  inkBottom?: number
+  /** a long table's rows: a window clones the rows it shows, not the whole table */
+  table?: CloneTable
+}
+
+export interface CloneTable {
+  /** the table's markup before its first row and after its last */
+  head: string
+  tail: string
+  cols: number
+  rows: Array<{
+    html: string
+    vTop: number
+    vBottom: number
+    /** rows tied by a vertical merge share one and are kept together */
+    group: number
+    /** extent of the row's content where it paints outside the row */
+    inkTop?: number
+    inkBottom?: number
+  }>
 }
 
 /**
- * Per-page full-document clones cost pages × doc DOM; past this budget (top-level
- * blocks × pages) a 300+-page document OOMs the renderer during preview/export
- * ("Promise was collected"), so pages switch to pruned clones: blocks outside the
- * page window collapse into fixed-height spacers.
+ * Full-document clones cost clones × doc DOM; past this budget (top-level
+ * blocks × clones) a 300+-page document OOMs the renderer during preview/export
+ * ("Promise was collected"), so the windows switch to pruned clones: blocks
+ * outside the window collapse into fixed-height spacers.
  */
 export const CLONE_PRUNE_BUDGET = 150_000
 /**
- * Blocks under-count a document whose blocks are individually huge (page-long
- * tables, heavily run-split paragraphs): a 112-page report of 869 blocks but
- * 87k elements stayed under the block budget, so the preview carried 9.7 M
- * nodes and each chunked printToPDF took minutes. Elements are what Blink
- * pays for, so they get their own budget. 1.7 M nodes (107 pages of 16k
- * elements) still took 23 minutes to open against 3 pruned.
+ * Elements are what Blink pays for: about 3.5 KB each while the preview stands
+ * and as much again per print job, which rebuilds every clone's layout tree.
+ * 800k cloned elements (59 column windows of a 20-page, 14k-element document)
+ * peaked at 9 GB during export; 150k stay near 2.7 GB.
  */
-export const CLONE_PRUNE_ELEMENT_BUDGET = 1_000_000
-/** window slack around a page (px): keeps neighbours whose floats/overflow bleed into the page */
-export const CLONE_PRUNE_PAD = 2000
+export const CLONE_PRUNE_ELEMENT_BUDGET = 200_000
+/** window slack around a page (px) for paint the block boxes and their measured ink do not cover */
+export const CLONE_PRUNE_PAD = 1000
 
-/** Per-page clones of the whole document are affordable only within both budgets. */
-export function shouldPruneClones(pages: number, blocks: number, elements: number): boolean {
-  return pages * blocks >= CLONE_PRUNE_BUDGET || pages * elements >= CLONE_PRUNE_ELEMENT_BUDGET
+/** Clones the preview mounts: one per page, per column window and per repeated table header. */
+export function cloneWindowCount(
+  slices: ReadonlyArray<{
+    repeatHeader?: unknown
+    regions?: ReadonlyArray<{ columns: ReadonlyArray<{ repeatHeader?: unknown }> }>
+  }>,
+): number {
+  let n = 0
+  for (const s of slices) {
+    if (!s.regions) {
+      n += s.repeatHeader ? 2 : 1
+      continue
+    }
+    for (const r of s.regions) for (const c of r.columns) n += c.repeatHeader ? 2 : 1
+  }
+  return n
+}
+
+/** Full-document clones are affordable only within both budgets. */
+export function shouldPruneClones(clones: number, blocks: number, elements: number): boolean {
+  return clones * blocks >= CLONE_PRUNE_BUDGET || clones * elements >= CLONE_PRUNE_ELEMENT_BUDGET
 }
 
 /**
@@ -334,6 +379,10 @@ export function cloneBlockHtml(el: HTMLElement): string {
   if (!el.querySelector('tr.page-gap, tr.page-repeat-header, [data-base-rowspan]')) {
     return el.outerHTML
   }
+  return cleanedClone(el).outerHTML
+}
+
+function cleanedClone(el: HTMLElement): HTMLElement {
   const tmp = el.cloneNode(true) as HTMLElement
   for (const tr of Array.from(tmp.querySelectorAll('tr.page-gap, tr.page-repeat-header'))) {
     tr.remove()
@@ -341,7 +390,101 @@ export function cloneBlockHtml(el: HTMLElement): string {
   for (const td of Array.from(tmp.querySelectorAll('[data-base-rowspan]'))) {
     td.setAttribute('rowspan', td.getAttribute('data-base-rowspan')!)
   }
-  return tmp.outerHTML
+  return tmp
+}
+
+/**
+ * A table is one top-level block, so block pruning keeps all of it in every
+ * window it crosses: a 58-page table put 2.2M elements in the preview (8.5 GB).
+ * Fixed layout only: there the columns come from the colgroup, so the rows
+ * left out do not change the ones kept.
+ */
+export function cloneTableOf(
+  el: HTMLElement,
+  rowTops: readonly number[],
+  bottom: number,
+  factor: number,
+): CloneTable | undefined {
+  if (el.tagName !== 'TABLE' || rowTops.length < 3) return undefined
+  const live = outerTableRows(el)
+  if (live.length !== rowTops.length) return undefined
+  const tmp = cleanedClone(el)
+  const trs = outerTableRows(tmp)
+  const body = trs[0]?.parentElement
+  if (
+    !body ||
+    body.parentElement !== tmp ||
+    body.children.length !== trs.length ||
+    trs.some((tr) => tr.parentElement !== body)
+  )
+    return undefined
+  let group = -1
+  let end = -1
+  let cols = 0
+  const rows = trs.map((tr, i) => {
+    if (i > end) group++
+    let width = 0
+    for (const cell of Array.from(tr.children) as HTMLTableCellElement[]) {
+      end = Math.max(end, i + (cell.rowSpan || 1) - 1)
+      width += cell.colSpan || 1
+    }
+    cols = Math.max(cols, width)
+    const rect = live[i].getBoundingClientRect()
+    let inkTopPx = rect.top
+    let inkBottomPx = rect.bottom
+    for (const d of live[i].getElementsByTagName('*')) {
+      const r = d.getBoundingClientRect()
+      if (r.width <= 0 && r.height <= 0) continue
+      inkTopPx = Math.min(inkTopPx, r.top)
+      inkBottomPx = Math.max(inkBottomPx, r.bottom)
+    }
+    const vTop = rowTops[i]
+    const vBottom = rowTops[i + 1] ?? bottom
+    const inkAbove = (rect.top - inkTopPx) / factor
+    const inkBelow = (inkBottomPx - rect.bottom) / factor
+    return {
+      html: tr.outerHTML,
+      vTop,
+      vBottom,
+      group,
+      ...(inkAbove > 0.5 ? { inkTop: vTop - inkAbove } : {}),
+      ...(inkBelow > 0.5 ? { inkBottom: vBottom + inkBelow } : {}),
+    }
+  })
+  body.innerHTML = ''
+  const shell = tmp.outerHTML
+  const cut = shell.lastIndexOf('</tbody>')
+  return { head: shell.slice(0, cut), tail: shell.slice(cut), cols, rows }
+}
+
+/** the table with the rows meeting [lo, hi]; each run left out becomes one row of its height */
+export function prunedTableHtml(t: CloneTable, lo: number, hi: number): string {
+  const last = t.rows.length - 1
+  const kept = new Set<number>()
+  t.rows.forEach((r, i) => {
+    // the first and last rows carry the table's outer edges (tr:first-child / :last-child)
+    if (i === 0 || i === last || ((r.inkBottom ?? r.vBottom) > lo && (r.inkTop ?? r.vTop) < hi))
+      kept.add(r.group)
+  })
+  const parts = [t.head]
+  let run = -1
+  t.rows.forEach((r, i) => {
+    if (!kept.has(r.group)) {
+      if (run < 0) run = i
+      return
+    }
+    if (run >= 0) {
+      // band fills go by tr:nth-child parity: an even run leaves two rows
+      const n = (i - run) % 2 === 0 ? 2 : 1
+      const h = (r.vTop - t.rows[run].vTop) / n
+      const filler = `<tr class="pv-prune-row"><td colspan="${t.cols}" style="height:${h}px;padding:0;border:0;box-sizing:border-box"></td></tr>`
+      parts.push(n === 2 ? filler + filler : filler)
+      run = -1
+    }
+    parts.push(r.html)
+  })
+  parts.push(t.tail)
+  return parts.join('')
 }
 
 /**
@@ -376,15 +519,40 @@ export function cloneChildGeom(
   }
 }
 
-/** pruned clone for one page window: blocks intersecting [from-pad, to+pad] verbatim, pruned runs as spacers */
+/** pruned clone for one page window: blocks whose box or ink meets [from-pad, to+pad] verbatim, pruned runs as spacers */
 export function prunedCloneHtml(kids: CloneChild[], from: number, to: number): string {
   const lo = from - CLONE_PRUNE_PAD
   const hi = to + CLONE_PRUNE_PAD
+  const keep = kids.map(
+    (c) =>
+      c.zero || !!c.outOfFlow || ((c.inkBottom ?? c.vBottom) > lo && (c.inkTop ?? c.vTop) < hi),
+  )
+  // a kept block wraps around the floats beside it: without them it lays out
+  // shorter than the pass measured and everything below it rides up
+  const floats = kids.flatMap((c, i) => (!keep[i] && (c.float || c.reach !== undefined) ? [i] : []))
+  for (let grew = floats.length > 0; grew;) {
+    grew = false
+    for (const i of floats) {
+      if (keep[i]) continue
+      const f = kids[i]
+      const bottom = f.reach ?? f.vBottom
+      const beside = (k: CloneChild, j: number) =>
+        keep[j] && !k.zero && !k.outOfFlow && !k.float && k.vTop < bottom && k.vBottom > f.vTop
+      if (kids.some(beside)) {
+        keep[i] = true
+        grew = true
+      }
+    }
+  }
   const parts: string[] = []
   let lastKept: CloneChild | null = null
   let pruned = false
-  for (const c of kids) {
-    if (!c.zero && (c.vBottom <= lo || c.vTop >= hi)) {
+  for (const [i, c] of kids.entries()) {
+    if (c.outOfFlow) {
+      parts.push(c.html)
+      continue
+    }
+    if (!keep[i]) {
       pruned = true
       continue
     }
@@ -392,14 +560,18 @@ export function prunedCloneHtml(kids: CloneChild[], from: number, to: number): s
       // spacer replaces the pruned run; its height re-derives the next block's
       // border-box top from the previous kept block's margin edge (spacers
       // suppress margin collapse, so both adjacent margins apply in full)
-      const base = lastKept ? lastKept.vBottom + lastKept.mb : 0
+      const base = !lastKept
+        ? 0
+        : lastKept.float
+          ? lastKept.vTop - lastKept.mt
+          : lastKept.vBottom + lastKept.mb
       const h = Math.max(0, c.vTop - c.mt - base)
       parts.push(
         `<div class="pv-prune-spacer" style="margin:0;border:0;padding:0;height:${h}px"></div>`,
       )
       pruned = false
     }
-    parts.push(c.html)
+    parts.push(c.table ? prunedTableHtml(c.table, lo, hi) : c.html)
     // zero-height markers anchor positions too: skipping them here made every
     // following marker's spacer re-span the full distance from the last real
     // block, inflating the clone flow (blank pages past the drift)
@@ -486,6 +658,8 @@ export function verticalPageCss(
       const idx = b.el.dataset.idx
       if (idx === undefined) continue
       const sel = `${page} .pv-content > [data-idx="${idx}"]`
+      // an upright table is whole on the page it starts on and keeps its canvas place there
+      if (b.el.classList.contains('doc-vert-table') && b.top < slice.start - 0.5) continue
       if (!b.el.classList.contains('doc-vert-block')) {
         rules.push(`${sel}{visibility:visible;}`)
         continue
@@ -512,6 +686,11 @@ export function verticalPageCss(
 export const EDGE_LEAK_PX = 12
 
 export function leadLeakCss(blocks: BlockBox[], slices: PageSlice[]): string {
+  // the rows are the live editor's
+  return unobserved(blocks.find((b) => b.el)?.el, () => stampLeadLeaks(blocks, slices))
+}
+
+function stampLeadLeaks(blocks: BlockBox[], slices: PageSlice[]): string {
   const rules: string[] = []
   const pinCarrier = '[data-pin-page],[data-pv-hoist]'
   const root = blocks[0]?.el?.parentElement
@@ -709,7 +888,27 @@ export function pinnedCloneCss(pageCount: number): string {
 
 /** the live editor root the preview snapshots */
 export function canvasEditorEl(): HTMLElement | null {
-  return document.querySelector('.editor-scroll .ProseMirror') as HTMLElement | null
+  return document.querySelector('.editor-scroll .ProseMirror.doc-page') as HTMLElement | null
+}
+
+/**
+ * Where the first page's paper is in the window, down to where it leaves the
+ * view. Null when its top is scrolled away or the canvas is not the printed
+ * page on light paper: a picture taken there would not be of the page as it
+ * prints. `pageHeightPx` is the first section's page height at 100 %.
+ */
+export function firstPaperOnScreen(
+  pageHeightPx: number,
+): { x: number; y: number; width: number; height: number } | null {
+  const wrap = canvasEditorEl()?.closest<HTMLElement>('.doc-zoom.view-print .page-wrap')
+  const scroller = wrap?.closest<HTMLElement>('.editor-scroll')
+  if (!wrap || !scroller || wrap.closest('.page-dark') || wrap.offsetWidth === 0) return null
+  const paper = wrap.getBoundingClientRect()
+  const view = scroller.getBoundingClientRect()
+  if (paper.top < view.top || paper.left < view.left || paper.right > view.right) return null
+  const zoom = paper.width / wrap.offsetWidth
+  const bottom = Math.min(paper.top + pageHeightPx * zoom, paper.bottom, view.bottom)
+  return { x: paper.left, y: paper.top, width: paper.width, height: bottom - paper.top }
 }
 
 /** viewport Y of the flow's origin: the editor top plus the canvas offset */
@@ -803,13 +1002,47 @@ export function cloneChildrenOf(
         el.classList.contains('doc-table-float-right')) &&
       !el.classList.contains('doc-table-float-flow')
     if (!cssFloat) gapAccum += innerGap
+    let floatBottom = rect.bottom
+    let inkTopPx = rect.top
+    let inkBottomPx = rect.bottom
+    for (const d of el.getElementsByTagName('*')) {
+      const r = d.getBoundingClientRect()
+      if (r.width <= 0 && r.height <= 0) continue
+      inkTopPx = Math.min(inkTopPx, r.top)
+      inkBottomPx = Math.max(inkBottomPx, r.bottom)
+      if (r.bottom > floatBottom && window.getComputedStyle(d).float !== 'none') {
+        floatBottom = r.bottom
+      }
+    }
+    const hang = (floatBottom - rect.bottom) / factor
+    const inkAbove = (rect.top - inkTopPx) / factor
+    const inkBelow = (inkBottomPx - rect.bottom) / factor
+    const b = blockOf.get(el)
+    const table =
+      b?.tableRows &&
+      h > CLONE_PRUNE_PAD &&
+      cs.tableLayout === 'fixed' &&
+      // cell spacing puts a gap at every row seam, which one filler row would drop
+      cs.borderCollapse === 'collapse' &&
+      cs.float === 'none' &&
+      hang <= 0.5
+        ? cloneTableOf(el, tableRowTops({ top: vTop, tableRows: b.tableRows }), vTop + h, factor)
+        : undefined
     metas.push({
+      ...(table ? { table } : {}),
       html: cloneBlockHtml(el),
       vTop,
       vBottom: vTop + h,
+      ...(cs.float !== 'none' ? { float: true } : {}),
+      ...(hang > 0.5 ? { reach: vTop + h + hang } : {}),
+      ...(inkAbove > 0.5 ? { inkTop: vTop - inkAbove } : {}),
+      ...(inkBelow > 0.5 ? { inkBottom: vTop + h + inkBelow } : {}),
       mt: parseFloat(cs.marginTop) || 0,
       mb: parseFloat(cs.marginBottom) || 0,
       zero: rect.height <= 0,
+      ...(cs.display === 'none' || cs.position === 'absolute' || cs.position === 'fixed'
+        ? { outOfFlow: true }
+        : {}),
     })
   }
   return metas

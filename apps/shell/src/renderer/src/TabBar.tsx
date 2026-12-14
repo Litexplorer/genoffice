@@ -1,3 +1,4 @@
+import { FileBadge } from './file-badge'
 import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactElement } from 'react'
 import type { TabsApi, TabSummary } from '../../shared/tabs-api'
@@ -148,6 +149,7 @@ const KIND_ICON: Record<TabSummary['kind'], ReactElement> = {
   markdown: <MarkdownIcon />,
   html: <HtmlIcon />,
   epub: <HtmlIcon />,
+  whiteboard: <FileBadge ext="whiteboard" size={18} />,
   help: <HelpIcon />,
 }
 
@@ -439,6 +441,24 @@ export function TabBar() {
     return () => strip.removeEventListener('wheel', onWheel)
   }, [])
 
+  // Home sticks at the strip's start (genoffice#2990): scrolling a tab into
+  // view keeps it clear of Home instead of parking it underneath. The tabs
+  // arrive after mount, so this waits for Home to be in the strip.
+  const hasHome = tabs.some((tab) => tab.kind === 'home')
+  useEffect(() => {
+    const strip = stripRef.current
+    const home = strip?.querySelector<HTMLElement>('.tab-item.tab-home')
+    if (!strip || !home) return
+    const pad = (): void => {
+      // the strip's 8px edge padding, Home, and the 3px gap after it
+      strip.style.scrollPaddingInlineStart = `${home.offsetWidth + 11}px`
+    }
+    pad()
+    const observer = new ResizeObserver(pad)
+    observer.observe(home)
+    return () => observer.disconnect()
+  }, [hasHome])
+
   // keep the active tab in view — new tabs open at the far end of the strip
   const activeId = tabs.find((tab) => tab.active)?.id
   useEffect(() => {
@@ -503,6 +523,7 @@ export function TabBar() {
           return (
             <div
               key={tab.id}
+              data-docs-drop-tab-id={tab.kind === 'docs' ? tab.id : undefined}
               className={`tab-item ${tab.kind === 'home' ? 'tab-home' : ''} ${tab.active ? 'active' : ''} ${tab.dormant ? 'tab-dormant' : ''} ${dragVisual?.id === tab.id ? 'drag-source' : ''}`}
               // long file names ellipsize in the strip — hover reveals the
               // full title and where the file is (the close button's own tooltip still wins there)
@@ -639,6 +660,7 @@ export function TabBar() {
           </svg>
         </button>
       </div>
+      <div className="tab-bar-drag-gutter" />
       <button
         className="tab-overflow-btn"
         title={t('tabList')}

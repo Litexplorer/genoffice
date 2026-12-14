@@ -9,6 +9,7 @@ export const es = {
   aiStarterContinue: 'Continúa escribiendo desde donde termina el documento',
   aiStarterFillTemplate: 'Encuentra y completa los marcadores de posición del documento',
   aiGskLoginBtn: 'Iniciar sesión en Genspark',
+  aiGskLoginOk: 'Sesión iniciada en Genspark',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'Abrir el asistente de IA',
   aiSummarizeBtn: 'Resumen IA',
@@ -21,6 +22,12 @@ export const es = {
   aiScopeSelectionTip:
     'Las instrucciones de reescritura se aplican por defecto a la selección; haz clic para previsualizar',
   aiScopeClearTitle: 'Quitar el ámbito de selección',
+  aiScopeOnly: 'Solo la selección',
+  aiScopeOnlyOnTitle:
+    'Solo la selección está activado: se envía solo la selección, sin el resto del documento ni los mensajes anteriores, y solo ella se puede cambiar',
+  aiScopeOnlyOffTitle:
+    'Enviar solo la selección: sin el resto del documento ni los mensajes anteriores; los cambios quedan dentro de ella',
+  aiScopeOnlyQuote: 'Solo la selección: {words} palabras',
   aiAskBtn: 'Pedir a la IA',
   aiAskTitle: 'Pedir un cambio sobre la selección',
   aiAskEditTitle: 'Editar esta instrucción en cola',
@@ -157,6 +164,8 @@ export const es = {
     'Llegaron {blocks} bloques antes de que la redacción se detuviera. ¿Conservar esta parte o descartarla?',
   aiPartialAdopt: 'Conservar',
   aiPartialDiscard: 'Descartar',
+  aiSumProtectedBlocked: 'No aplicado: el documento está protegido fuera de sus zonas editables',
+  aiSumScopeBlocked: 'No aplicado: fuera de la selección',
   aiSumInsertedBlocks: '{count} bloque(s) insertado(s)',
   aiSumCreateDocument: 'Crear documento nuevo',
   aiSumCreatedDocument: '{name} creado',

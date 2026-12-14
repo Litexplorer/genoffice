@@ -9,6 +9,7 @@ export const nl = {
   aiStarterContinue: 'Schrijf verder waar het document ophoudt',
   aiStarterFillTemplate: 'Zoek en vul de tijdelijke aanduidingen in het document in',
   aiGskLoginBtn: 'Aanmelden bij Genspark',
+  aiGskLoginOk: 'Aangemeld bij Genspark',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'AI-assistent openen',
   aiSummarizeBtn: 'AI-samenvatting',
@@ -21,6 +22,12 @@ export const nl = {
   aiScopeSelectionTip:
     'Herschrijfopdrachten gelden standaard alleen voor de selectie; klik voor een voorbeeld',
   aiScopeClearTitle: 'Selectiebereik wissen',
+  aiScopeOnly: 'Alleen selectie',
+  aiScopeOnlyOnTitle:
+    'Alleen selectie staat aan: alleen de selectie wordt verzonden, zonder de rest van het document of eerdere berichten, en alleen die kan worden gewijzigd',
+  aiScopeOnlyOffTitle:
+    'Alleen de selectie verzenden: zonder de rest van het document of eerdere berichten; wijzigingen blijven binnen de selectie',
+  aiScopeOnlyQuote: 'Alleen selectie: {words} woorden',
   aiAskBtn: 'Vraag AI',
   aiAskTitle: 'Vraag een wijziging van de selectie',
   aiAskEditTitle: 'Bewerk deze instructie in de wachtrij',
@@ -156,6 +163,8 @@ export const nl = {
     '{blocks} blokken kwamen aan voordat het schrijven stopte. Dit deel behouden of weggooien?',
   aiPartialAdopt: 'Behouden',
   aiPartialDiscard: 'Weggooien',
+  aiSumProtectedBlocked: 'Niet toegepast: het document is buiten de bewerkbare gebieden beveiligd',
+  aiSumScopeBlocked: 'Niet toegepast: buiten de selectie',
   aiSumInsertedBlocks: '{count} blok(ken) ingevoegd',
   aiSumCreateDocument: 'Nieuw document maken',
   aiSumCreatedDocument: '{name} aangemaakt',

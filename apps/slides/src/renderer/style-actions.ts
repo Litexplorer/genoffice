@@ -3,7 +3,10 @@
  * format, fill/stroke, background, theme, table style, and chart edits.
  * Functions read the latest App state through ActionCtx.
  */
-import type { ShapeRenderNode } from '@genoffice/pptx-render'
+import { targetCellRefs } from './table-actions'
+import { fontTargets } from './selection-targets'
+import { pickedSmartArtNode } from './smartart-design'
+import type { RenderNode, ShapeRenderNode } from '@genoffice/pptx-render'
 import { mergeSlideUpdate } from '../shared/slide-update'
 import type {
   EditBackgroundOp,
@@ -11,7 +14,9 @@ import type {
   EditStrokeOp,
   EditTableStyleOp,
   GradientFillSpec,
+  SchemeFillSpec,
 } from '../shared/ipc'
+import type { ThemeColorPick } from '@genoffice/ui'
 import type { FontSizeStep } from '@genoffice/pptx-ops/font-size'
 import type { ActionCtx } from './action-context'
 import { FIT_WIDTH } from './app-constants'
@@ -24,6 +29,7 @@ import {
 } from './TextEditOverlay'
 import type { FormatCmd } from './components/Ribbon'
 import type { SlideThemePreset } from './themes'
+import type { ThemeScheme } from './theme-variants'
 import { t } from './i18n/locale'
 
 export function onFormat(cmd: FormatCmd): void {
@@ -40,12 +46,14 @@ export function onFontFamily(ctx: ActionCtx, family: string): void {
   }
   if (!ctx.selectedIds.length) return
   const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
+  const cells = targetCellRefs(ctx)
   void window.slidesApi
     .setElementFont({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
+      ...fontTargets(ctx),
       fontFamily: family,
       ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
     })
     .then((r) => r && ctx.applySlide(ctx.current, r))
 }
@@ -57,12 +65,14 @@ export function onFontSize(ctx: ActionCtx, pt: number): void {
   }
   if (!ctx.selectedIds.length) return
   const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
+  const cells = targetCellRefs(ctx)
   void window.slidesApi
     .setElementFont({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
+      ...fontTargets(ctx),
       fontSizePt: pt,
       ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
     })
     .then((r) => r && ctx.applySlide(ctx.current, r))
 }
@@ -75,12 +85,14 @@ export function onFontSizeStep(ctx: ActionCtx, step: FontSizeStep): void {
   }
   if (!ctx.selectedIds.length) return
   const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
+  const cells = targetCellRefs(ctx)
   void window.slidesApi
     .setElementFont({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
+      ...fontTargets(ctx),
       fontSizeStep: step,
       ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
     })
     .then((r) => r && ctx.applySlide(ctx.current, r))
 }
@@ -101,12 +113,14 @@ export function onAlign(ctx: ActionCtx, align: 'left' | 'center' | 'right' | 'ju
   }
   if (!ctx.selectedIds.length) return
   const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
+  const cells = targetCellRefs(ctx)
   void window.slidesApi
     .setElementParagraphFormat({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
+      ...fontTargets(ctx),
       align,
       ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
     })
     .then((r) => r && ctx.applySlide(ctx.current, r))
 }
@@ -117,40 +131,83 @@ export function onTextToggle(
   kind: 'bold' | 'italic' | 'underline' | 'strike',
 ): void {
   if (!ctx.selectedIds.length) return
+  const cells = targetCellRefs(ctx)
+  // a group answers with the text of its members, through the groups inside it
+  const textsOf = (node: RenderNode | undefined): Array<ShapeRenderNode['text']> =>
+    node?.type === 'group'
+      ? node.children.flatMap(textsOf)
+      : node?.type === 'table'
+        ? node.cells
+            .filter((c) => !cells || cells.some((x) => x.row === c.row && x.col === c.col))
+            .map((c) => c.text)
+        : node && (node.type === 'text' || node.type === 'shape')
+          ? [(node as ShapeRenderNode).text]
+          : []
   let allOn = true
   for (const id of ctx.selectedIds) {
     const node = ctx.findNodeCtx(id)?.node
-    const text =
-      node && (node.type === 'text' || node.type === 'shape')
-        ? (node as ShapeRenderNode).text
-        : undefined
-    const runs =
-      text?.lines.flatMap((l) => l.runs).filter((r) => !r.isBullet && r.text.trim()) ?? []
-    if (!runs.length || runs.some((r) => !r[kind])) allOn = false
+    const runs = textsOf(node).flatMap(
+      (text) =>
+        text?.lines.flatMap((l) => l.runs).filter((r) => !r.isBullet && r.text.trim()) ?? [],
+    )
+    // a member without text does not hold the toggle on
+    if (
+      node?.type === 'group'
+        ? runs.some((r) => !r[kind])
+        : !runs.length || runs.some((r) => !r[kind])
+    )
+      allOn = false
   }
   const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
   void window.slidesApi
     .setElementFont({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
+      ...fontTargets(ctx),
       [kind]: !allOn,
       ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
     })
     .then((r) => r && ctx.applySlide(ctx.current, r))
 }
 
 // Change font color directly on a selected element (editing mode goes through execCommand on the selection)
-export function onElementTextColor(ctx: ActionCtx, hex: string): void {
+export function onElementTextColor(ctx: ActionCtx, hex: string, theme?: ThemeColorPick): void {
   if (!ctx.selectedIds.length) return
   const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
+  const cells = targetCellRefs(ctx)
   void window.slidesApi
     .setElementFont({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
-      color: hex,
+      ...fontTargets(ctx),
+      ...(theme ? { colorScheme: theme } : { color: hex }),
       ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
     })
     .then((r) => r && ctx.applySlide(ctx.current, r))
+}
+
+/** Text Outline on the selected elements' text; null removes it */
+export function onElementTextOutline(
+  ctx: ActionCtx,
+  outline: { color?: string; widthPt?: number } | null,
+): Promise<void> {
+  if (!ctx.selectedIds.length) return Promise.resolve()
+  const groupId = ctx.groupIdOf(ctx.selectedIds[0]!)
+  const cells = targetCellRefs(ctx)
+  return window.slidesApi
+    .setElementFont({
+      slideIndex: ctx.current,
+      ...fontTargets(ctx),
+      outline: outline && {
+        ...(outline.color ? { color: outline.color } : {}),
+        ...(outline.widthPt != null ? { widthEmu: Math.round(outline.widthPt * 12700) } : {}),
+      },
+      ...(groupId ? { groupId } : {}),
+      ...(cells ? { cells } : {}),
+    })
+    .then((r) => {
+      if (r) ctx.applySlide(ctx.current, r)
+    })
 }
 
 export interface ParagraphFormatPatch {
@@ -164,6 +221,9 @@ export interface ParagraphFormatPatch {
   bulletSizePct?: number
   bulletColor?: string
   lineSpacingPct?: number
+  lineSpacingPt?: number
+  marLEmu?: number
+  indentEmu?: number
   spaceBeforePt?: number
   spaceAfterPt?: number
   rtl?: boolean
@@ -179,6 +239,9 @@ const SELECTION_PATCH_KEYS = new Set([
   'startAt',
   'bulletImage',
   'lineSpacingPct',
+  'lineSpacingPt',
+  'marLEmu',
+  'indentEmu',
   'spaceBeforePt',
   'spaceAfterPt',
   'rtl',
@@ -228,7 +291,7 @@ export function onParagraphFormat(ctx: ActionCtx, patch: ParagraphFormatPatch): 
   void window.slidesApi
     .setElementParagraphFormat({
       slideIndex: ctx.current,
-      sourceIds: ctx.selectedIds,
+      ...fontTargets(ctx),
       ...patch,
       ...(groupId ? { groupId } : {}),
     })
@@ -238,7 +301,7 @@ export function onParagraphFormat(ctx: ActionCtx, patch: ParagraphFormatPatch): 
 export async function onFill(
   ctx: ActionCtx,
   sourceId: string,
-  fill: string | GradientFillSpec,
+  fill: string | GradientFillSpec | SchemeFillSpec,
 ): Promise<void> {
   const groupId = ctx.groupIdOf(sourceId)
   const updated = await window.slidesApi.editFill({
@@ -246,6 +309,7 @@ export async function onFill(
     sourceId,
     fill,
     ...(groupId ? { groupId } : {}),
+    ...pickedSmartArtNode(ctx, [sourceId]),
   })
   if (updated) ctx.applySlide(ctx.current, updated)
 }
@@ -261,6 +325,7 @@ export async function onStroke(
     sourceId,
     stroke,
     ...(groupId ? { groupId } : {}),
+    ...pickedSmartArtNode(ctx, [sourceId]),
   })
   if (updated) ctx.applySlide(ctx.current, updated)
 }
@@ -284,7 +349,7 @@ export async function onBackground(
   }
 }
 
-// Apply theme: main process rewrites theme*.xml + per-page backgrounds then reparses, sending back the whole RenderSlide set.
+// Apply theme: main process rewrites theme*.xml then reparses, sending back the whole RenderSlide set.
 // All element ids change (save→reopen); selection/edit state is cleared too.
 export async function applyThemePreset(ctx: ActionCtx, preset: SlideThemePreset): Promise<void> {
   if (!ctx.slide) return
@@ -308,6 +373,39 @@ export async function applyThemePreset(ctx: ActionCtx, preset: SlideThemePreset)
   }
 }
 
+/** Design > Variants: the theme's colour scheme alone, one undo step */
+export async function applyThemeVariant(ctx: ActionCtx, scheme: ThemeScheme): Promise<boolean> {
+  if (!ctx.slide) return false
+  const r = await window.slidesApi.setThemeColors({
+    name: scheme.name,
+    colors: scheme.colors,
+    fitWidthPx: FIT_WIDTH,
+  })
+  if (!r) return false
+  ctx.setSlides(r)
+  ctx.setSelectedIds([])
+  ctx.setEditing(null)
+  ctx.setDirty(true)
+  ctx.setStatus(t('appStatusThemeApplied', { name: scheme.name }))
+  return true
+}
+
+/** Replace Fonts: one font swapped for another across the deck; resolves to whether it changed */
+export async function replaceFont(ctx: ActionCtx, from: string, to: string): Promise<boolean> {
+  const r = await window.slidesApi.replaceFont({ from, to, fitWidthPx: FIT_WIDTH })
+  if (!r) return false
+  if (!Array.isArray(r)) {
+    ctx.setStatus(r.error)
+    return false
+  }
+  ctx.setSlides(r)
+  ctx.setSelectedIds([])
+  ctx.setEditing(null)
+  ctx.setDirty(true)
+  ctx.setStatus(t('ribbonReplaceFontDone', { from, to }))
+  return true
+}
+
 /** Table style operations (delegated to IPC) */
 export async function onEditTableStyle(
   ctx: ActionCtx,
@@ -327,6 +425,8 @@ export async function onEditTableStyle(
       ctx.setSelectedIds([result.sourceId])
       if (ctx.editingCell?.sourceId === oldId)
         ctx.setEditingCell({ ...ctx.editingCell, sourceId: result.sourceId })
+      if (ctx.tableRange?.sourceId === oldId)
+        ctx.setTableRange({ ...ctx.tableRange, sourceId: result.sourceId })
     }
   }
 }
@@ -335,24 +435,29 @@ export async function onEditTableStyle(
 export async function onEditChart(
   ctx: ActionCtx,
   op: Omit<EditChartOp, 'slideIndex' | 'sourceId'>,
-): Promise<void> {
-  if (!ctx.selectedNode || ctx.selectedNode.type !== 'chart') return
+): Promise<string | null> {
+  if (!ctx.selectedNode || ctx.selectedNode.type !== 'chart') return null
+  const groupId = ctx.groupIdOf(ctx.selectedNode.sourceId)
   const result = await window.slidesApi.editChart({
     ...op,
     slideIndex: ctx.current,
     sourceId: ctx.selectedNode.sourceId,
+    ...(groupId ? { groupId } : {}),
   })
-  if (result) {
-    ctx.applySlide(ctx.current, result.slide)
-    // Element ids change after reparse: re-select so the "Chart Design" tab doesn't jump away
-    if (result.sourceId) ctx.setSelectedIds([result.sourceId])
-  }
+  if (!result) return null
+  ctx.applySlide(ctx.current, result.slide)
+  // Element ids change after reparse: re-select so the "Chart Design" tab doesn't jump away;
+  // a chart in a group stays the selected member of it
+  if (result.groupId) ctx.setEnteredGroupId(result.groupId)
+  if (result.sourceId) ctx.setSelectedIds([result.sourceId])
+  return result.sourceId
 }
 
 /** Open the chart data edit dialog */
 export async function openChartDataDialog(ctx: ActionCtx): Promise<void> {
   if (!ctx.selectedNode || ctx.selectedNode.type !== 'chart') return
-  const data = await window.slidesApi.getChartData(ctx.current, ctx.selectedNode.sourceId)
+  const { sourceId } = ctx.selectedNode
+  const data = await window.slidesApi.getChartData(ctx.current, sourceId, ctx.groupIdOf(sourceId))
   if (data) {
     ctx.setChartDataDialogInit(data)
     ctx.setChartDataDialogOpen(true)

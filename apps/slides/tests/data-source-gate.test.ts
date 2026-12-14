@@ -50,7 +50,6 @@ const textNode = (id: string, text: string): ShapeRenderNode =>
     },
   }) as unknown as ShapeRenderNode
 
-// Rich deck so the anti-scratch-build guard stays out of the way
 const richDeck = {
   widthPx: 1280,
   heightPx: 720,
@@ -65,7 +64,6 @@ function mkAccess(extra: Record<string, unknown> = {}): DeckAccess {
     applySlide: () => {},
     applyDeck: () => {},
     fitWidthPx: 1280,
-    retryBackoffMs: 0,
     ...extra,
   } as unknown as DeckAccess
 }

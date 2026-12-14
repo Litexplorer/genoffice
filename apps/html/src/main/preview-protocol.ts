@@ -41,7 +41,9 @@ export function registerPrivilegedSchemes(extraSchemes: CustomScheme[] = []): vo
 }
 
 export function registerPreviewProtocol(
-  resolve: (webContentsId: number) => { text: string; baseHref: string | null } | null,
+  resolve: (
+    webContentsId: number,
+  ) => { text: string; baseHref: string | null; bytes?: Uint8Array } | null,
 ): void {
   protocol.handle(PREVIEW_SCHEME, (request) => {
     let host: string
@@ -53,7 +55,8 @@ export function registerPreviewProtocol(
     const match = /^view-(\d+)$/.exec(host)
     const entry = match ? resolve(Number(match[1])) : null
     if (!entry) return new Response(null, { status: 404 })
-    return new Response(buildPreviewDocument(entry.text, entry.baseHref), {
+    const body = entry.bytes ?? buildPreviewDocument(entry.text, entry.baseHref)
+    return new Response(body as BodyInit, {
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     })
   })

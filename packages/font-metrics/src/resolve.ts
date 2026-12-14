@@ -85,6 +85,9 @@ export interface ResolveContext {
   installed(key: string): StoredFace | null
   wordFace(key: string): StoredFace | null
   hints(key: string): FaceHints | undefined
+  /** the platform's Word matches installed faces by their localized family
+      name (Windows does; Word for Mac does not, hence the default false) */
+  matchesLocalizedNames?: boolean
 }
 
 export const faceKey = (name: string): string =>
@@ -117,8 +120,13 @@ const THAI_RE =
   /^th |sarabun|angsana|cordia|browallia|eucrosia|freesia|iris ?upc|jasmine|kodchiang|lily ?upc|dillenia|\bupc$|thai/
 /** M365 cloud Arabic faces Word downloads and lays out with real metrics */
 const ARABIC_CLOUD_RE = /dubai|simplified arabic|traditional arabic|sakkal majalla|aldhabi|andalus/
-/** Word drops a style word or the MT tag and lays out the base family (probe 2026-10-22: Arial Bold, Courier New Regular, Arial MT) */
-const STYLE_SUFFIX_RE = / (?:regular|bold|italic|bold italic|mt)$/
+/**
+ * Word drops a style word and lays out the base family (probes 2026-10-22,
+ * 2026-11-20: Arial Bold, Courier New Regular, Montserrat Regular). The MT tag
+ * only drops from Arial MT: Georgia MT, Century Gothic MT and Abadi MT take
+ * the Calibri / Cambria fallback although the base family lays out itself
+ */
+const STYLE_SUFFIX_RE = /(?: (?:regular|bold|italic|bold italic)|(?<=^arial) mt)$/
 
 export interface SubstitutionRule {
   id: string
@@ -292,7 +300,13 @@ function direct(key: string, display: string, ctx: ResolveContext): StoredFace |
   if (embedded && word?.source !== 'dfonts')
     return { ...embedded, family: display, source: 'embedded' }
   if (word && (WORD_FIRST.has(key) || word.eastAsian)) return word
-  const installed = localizedName(key) ? null : ctx.installed(key)
+  // Word for Mac cannot match a localized family name, so a Han/hangul/kana
+  // name means "not installed" there and the substitution table decides.
+  // Windows matches the localized name (registry name and all), so the
+  // installed index must answer before the table steps in — an installed
+  // FZ XiaoBiao Song must lay out as itself, not be substituted to SimSun
+  // (issue genoffice#3044). Missing names still take the han step on every platform.
+  const installed = localizedName(key) && !ctx.matchesLocalizedNames ? null : ctx.installed(key)
   if (installed) return installed.family === key ? { ...installed, family: display } : installed
   return word
 }
@@ -354,6 +368,7 @@ export function storeContext(
     installed?: (key: string) => StoredFace | null | undefined
     hints?: (key: string) => FaceHints | undefined
     embedded?: (key: string) => FaceMetrics | null
+    matchesLocalizedNames?: boolean
   } = {},
 ): ResolveContext {
   return {
@@ -365,5 +380,6 @@ export function storeContext(
     },
     wordFace: (key) => data.faces[key] ?? null,
     hints: (key) => live.hints?.(key),
+    matchesLocalizedNames: live.matchesLocalizedNames,
   }
 }

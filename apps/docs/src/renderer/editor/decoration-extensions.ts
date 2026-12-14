@@ -1,4 +1,5 @@
 import { SEG_BREAKABLE_RE } from '../text-layout/script-rules'
+import { dropCapGapOf, dropCapLinesOf } from './drop-cap'
 import { Extension, type Editor } from '@tiptap/core'
 import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet, type EditorView } from '@tiptap/pm/view'
@@ -14,7 +15,7 @@ import { type TabStop } from '@genoffice/docx-engine'
  */
 
 import { SearchHighlight, type ListNumberingStorage } from './extensions'
-import { revisionDisplayState } from './marks'
+import { revisionDisplayState, runFillDecls } from './marks'
 import type { RevisionDisplayMode } from './revision-view'
 import {
   affectsBorderGroup,
@@ -27,11 +28,24 @@ import { rangeSlot } from '../dom-range'
 import { PHASED_CONTENT_SETTLED_EVENT, isPhasedContentPending } from '../phased-content'
 import { DOC_CSS_COMMITTED_EVENT, WRAP_WIDTHS_COMMITTED_EVENT } from './cjk-punct-shrink'
 import { appendsAtEnd, touchedTopLevelBlocks } from './touched-blocks'
+import { SettledParagraphCache, noteFloatTransaction, structureGeneration } from './settled-measure'
 import { blockDecorationPlugin } from './local-edit'
+import { pageGapPositions } from './pagination-gaps'
 
 const alignRange = rangeSlot()
 
 export const searchPluginKey = new PluginKey<DecorationSet>('docSearch')
+
+const hasKeptHits = (set: DecorationSet | undefined): boolean =>
+  !!set &&
+  set !== DecorationSet.empty &&
+  set.find(undefined, undefined, (spec) => spec.kept === true).length > 0
+
+function dropKeptHits(view: EditorView): boolean {
+  if (hasKeptHits(searchPluginKey.getState(view.state)))
+    view.dispatch(view.state.tr.setMeta(searchPluginKey, { ranges: [], activeIndex: 0 }))
+  return false
+}
 
 /** decorates search hits; FindPanel pushes ranges via setMeta(searchPluginKey) */
 export const SearchHighlightExtension = Extension.create({
@@ -49,18 +63,30 @@ export const SearchHighlightExtension = Extension.create({
                 tr.doc,
                 meta.ranges.map((r, i) =>
                   // inline-rules: allow — search highlight
-                  Decoration.inline(r.from, r.to, {
-                    class: i === meta.activeIndex ? 'search-hit search-hit-active' : 'search-hit',
-                  }),
+                  Decoration.inline(
+                    r.from,
+                    r.to,
+                    {
+                      class: i === meta.activeIndex ? 'search-hit search-hit-active' : 'search-hit',
+                    },
+                    { kept: meta.kept === true },
+                  ),
                 ),
               )
             }
+            if (tr.docChanged && hasKeptHits(old)) return DecorationSet.empty
             return old.map(tr.mapping, tr.doc)
           },
         },
         props: {
           decorations(state) {
             return this.getState(state)
+          },
+          handleDOMEvents: {
+            mousedown: (view) => dropKeptHits(view),
+            // a key that belongs to an input method composition must not meet a transaction
+            keydown: (view, event) =>
+              event.isComposing || event.keyCode === 229 ? false : dropKeptHits(view),
           },
         },
       }),
@@ -159,11 +185,17 @@ export const ResolvedCommentsExtension = Extension.create({
  */
 function textDecorationState(
   key: PluginKey<DecorationSet>,
-  decosOf: (node: ProseMirrorNode, pos: number, out: Decoration[]) => void,
+  decosOf: (
+    node: ProseMirrorNode,
+    pos: number,
+    out: Decoration[],
+    parent: ProseMirrorNode | null,
+    index: number,
+  ) => void,
 ) {
   const scan = (root: ProseMirrorNode, base: number, out: Decoration[]) =>
-    root.descendants((node, pos) => {
-      if (node.isText) decosOf(node, base + pos, out)
+    root.descendants((node, pos, parent, index) => {
+      if (node.isText) decosOf(node, base + pos, out, parent, index)
     })
   const full = (doc: ProseMirrorNode) => {
     const decos: Decoration[] = []
@@ -222,6 +254,8 @@ export function tabReflowStart(
 const TWIPS_PER_PX = 15
 /** fallback when the document's settings.xml declares no w:defaultTabStop (Word: 0.5") */
 const DEFAULT_TAB_TWIPS = 720
+/** the document's default tab stop was changed: every default tab is measured again */
+export const DEFAULT_TAB_STOP_CHANGED_EVENT = 'genoffice:default-tab-stop'
 
 export interface TabStopStorage {
   /** settings.xml w:defaultTabStop (twips); 0 = zero-width default tabs (Word barely advances) */
@@ -357,7 +391,9 @@ export function resolveTabTarget(input: TabTargetInput): TabTarget {
   // no flush-right pin inside the hanging area: Word wraps the first-line
   // text on to the left indent rather than stranding the label
   const overflow = target + segWidth - (paraW - 1)
-  if (val === 'left' && target > paraW - 1 && input.restBlank)
+  // a custom stop set on the edge itself is reached on the line; a default one there wraps
+  const onEdge = !!next && target <= paraW + 0.5
+  if (val === 'left' && target > paraW - 1 && input.restBlank && !onEdge)
     return {
       target,
       start: target,
@@ -493,8 +529,39 @@ export function tocLeaderGap(
   return Math.max(0, stopRight - lineLeft - pageWidth)
 }
 
+export interface TocLineGeometry {
+  rtl: boolean
+  /** padding box of the entry body and its inline paddings (client px) */
+  body: { left: number; right: number; padLeft: number; padRight: number }
+  /** the title's last line fragment nearest the line end */
+  titleLast: { left: number; right: number }
+  /** the column: the wrapper's margin box edge on the paragraph's start side */
+  columnStart: number | null
+  /** right tab stop from that edge (client px); null = the body's end edge */
+  stop: number | null
+  pageWidth: number
+  minGap: number
+}
+
+/**
+ * tocLeaderGap on the inline axis of the entry: an RTL entry starts at the
+ * right edge, its stop is measured leftwards from there and the page number
+ * closes the line on the left.
+ */
+export function tocLineFreeGap(g: TocLineGeometry): number {
+  const sign = g.rtl ? -1 : 1
+  const left = g.body.left + g.body.padLeft
+  const right = g.body.right - g.body.padRight
+  const start = sign * (g.rtl ? right : left)
+  const end = sign * (g.rtl ? left : right)
+  const stop =
+    g.stop !== null && g.columnStart !== null ? Math.min(end, sign * g.columnStart + g.stop) : end
+  const titleEnd = sign * (g.rtl ? g.titleLast.left : g.titleLast.right)
+  return tocLeaderGap(titleEnd, start, stop, g.pageWidth, g.minGap)
+}
+
 /** last client rect of a node's contents, taking a wrapped line's trailing fragment */
-function lastLineRect(el: HTMLElement): DOMRect | null {
+function lastLineRect(el: HTMLElement, rtl: boolean): DOMRect | null {
   const range = alignRange()
   range.selectNodeContents(el)
   const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 || r.height > 0)
@@ -503,7 +570,7 @@ function lastLineRect(el: HTMLElement): DOMRect | null {
   for (const r of rects)
     if (
       r.bottom > last.bottom + 0.5 ||
-      (Math.abs(r.bottom - last.bottom) <= 0.5 && r.right > last.right)
+      (Math.abs(r.bottom - last.bottom) <= 0.5 && (rtl ? r.left < last.left : r.right > last.right))
     )
       last = r
   return last
@@ -525,6 +592,25 @@ const MEASURE_SIGS_MAX = 8
 /** times the tab measurer gave up converging (read by the pagination debug snapshot) */
 export const tabLayoutDiag = { freezes: 0 }
 
+/**
+ * Per paragraph (document order), the page gaps standing inside its text as
+ * offsets from its start: tabs are measured with those gaps in place, and a
+ * pagination pass moves them without touching the document.
+ */
+export function gapsInsideParagraphs(
+  gapAt: readonly number[],
+  paras: ReadonlyArray<{ pos: number; node: { nodeSize: number } }>,
+): string[] {
+  let g = 0
+  return paras.map((para) => {
+    const end = para.pos + para.node.nodeSize
+    while (g < gapAt.length && gapAt[g] <= para.pos) g++
+    let sig = ''
+    for (; g < gapAt.length && gapAt[g] < end; g++) sig += `${gapAt[g] - para.pos},`
+    return sig
+  })
+}
+
 class TabLayoutView {
   private lastSig = ''
   private seenSigs = new Set<string>()
@@ -535,6 +621,15 @@ class TabLayoutView {
   private lastDomWidth = -1
   /** tab paragraph heights before the last decoration dispatch */
   private heightsBefore = new Map<number, number>()
+  /** only what an edit inside one paragraph touched is measured, until a layout input changes */
+  private afterTyping = false
+  private structureSeen = -1
+  private results = new SettledParagraphCache<MeasuredTab[]>(
+    (r, d) => r.map((t) => ({ ...t, pos: t.pos + d })),
+    undefined,
+    false,
+  )
+  private gapsMeasured = new WeakMap<ProseMirrorNode, string>()
   /** toc entries already sized, keyed by element; the gap they were given */
   private tocGaps = new WeakMap<HTMLElement, string>()
   // font swaps change text metrics, which shifts every tab's start x
@@ -558,6 +653,7 @@ class TabLayoutView {
     // re-wrap TOC titles without touching the editor root's width
     document.addEventListener(DOC_CSS_COMMITTED_EVENT, this.onPhasedSettled)
     document.addEventListener(WRAP_WIDTHS_COMMITTED_EVENT, this.onPhasedSettled)
+    document.addEventListener(DEFAULT_TAB_STOP_CHANGED_EVENT, this.onPhasedSettled)
     if (typeof ResizeObserver !== 'undefined') {
       // width-only trigger: height changes on every keystroke
       this.resizeObserver = new ResizeObserver(() => {
@@ -571,15 +667,27 @@ class TabLayoutView {
     }
   }
 
-  /** external layout input changed: start a fresh convergence run */
+  /** external layout input changed: every paragraph is measured again */
   private invalidate() {
+    this.afterTyping = false
+    this.results.clear()
+    this.restartConvergence()
+  }
+
+  private restartConvergence() {
     this.seenSigs.clear()
     this.frozen = false
   }
 
   update(view: EditorView, prevState: EditorState) {
     if (view.state.doc !== prevState.doc) {
-      this.invalidate()
+      // typing inside one paragraph leaves every other paragraph its node, its
+      // width and so its tabs; any other edit can move the tabs of paragraphs it
+      // did not replace (a list renumbered, a column resized)
+      if (structureGeneration() === this.structureSeen) {
+        this.afterTyping = true
+        this.restartConvergence()
+      } else this.invalidate()
     } else if (
       // selection-only transactions change neither the doc nor tab layout; the
       // plugin-state check keeps the measure→decorate→re-measure convergence alive
@@ -610,6 +718,7 @@ class TabLayoutView {
     document.removeEventListener(PHASED_CONTENT_SETTLED_EVENT, this.onPhasedSettled)
     document.removeEventListener(DOC_CSS_COMMITTED_EVENT, this.onPhasedSettled)
     document.removeEventListener(WRAP_WIDTHS_COMMITTED_EVENT, this.onPhasedSettled)
+    document.removeEventListener(DEFAULT_TAB_STOP_CHANGED_EVENT, this.onPhasedSettled)
     this.resizeObserver?.disconnect()
     if (this.retryRaf) cancelAnimationFrame(this.retryRaf)
   }
@@ -651,31 +760,47 @@ class TabLayoutView {
       return false
     })
 
+    gapsInsideParagraphs(pageGapPositions(view.state), paras).forEach((gaps, i) => {
+      const { node } = paras[i]
+      if ((this.gapsMeasured.get(node) ?? '') !== gaps) this.results.forget(node)
+      if (gaps) this.gapsMeasured.set(node, gaps)
+      else this.gapsMeasured.delete(node)
+    })
+    this.structureSeen = structureGeneration()
     this.heightsBefore = new Map()
-    for (const para of paras) {
-      const h = this.paraHeight(para.pos)
-      if (h !== null) this.heightsBefore.set(para.pos, h)
-    }
-
     const paraRanges: Array<{ from: number; to: number }> = []
     const tabs: MeasuredTab[] = []
     let measurable = false
-    // Chromium lays tabs out in left-aligned space and only then justifies the
-    // line (Word order too), so justified paragraphs are measured with their
-    // justification suspended: the stretched spaces would otherwise inflate
-    // every later tab's x and segment width and feed back into the targets
-    if (paras.length > 0) view.dom.classList.add('doc-tabs-measuring')
+    let suspended = false
+    let measuredAll: Array<MeasuredTab[] | null>
     try {
-      for (const para of paras) {
-        const measured = this.measureParagraph(para.node, para.pos)
-        if (!measured) continue
-        measurable = true
-        paraRanges.push({ from: para.pos, to: para.pos + para.node.nodeSize })
-        tabs.push(...measured)
-      }
+      measuredAll = this.results.measureAll(
+        view,
+        paras,
+        (para) => {
+          // Chromium lays tabs out in left-aligned space and only then justifies the
+          // line (Word order too), so justified paragraphs are measured with their
+          // justification suspended: the stretched spaces would otherwise inflate
+          // every later tab's x and segment width and feed back into the targets
+          if (!suspended) view.dom.classList.add('doc-tabs-measuring')
+          suspended = true
+          // only a paragraph measured anew can be given other decorations
+          const h = this.paraHeight(para.pos)
+          if (h !== null) this.heightsBefore.set(para.pos, h)
+          return this.measureParagraph(para.node, para.pos)
+        },
+        this.afterTyping,
+      )
     } finally {
-      view.dom.classList.remove('doc-tabs-measuring')
+      if (suspended) view.dom.classList.remove('doc-tabs-measuring')
     }
+    paras.forEach((para, i) => {
+      const measured = measuredAll[i]
+      if (!measured) return
+      measurable = true
+      paraRanges.push({ from: para.pos, to: para.pos + para.node.nodeSize })
+      tabs.push(...measured)
+    })
 
     if (paras.length > 0 && !measurable) {
       this.scheduleRetry()
@@ -683,8 +808,15 @@ class TabLayoutView {
     }
     this.retries = 0
 
-    const sig = JSON.stringify([paraRanges, tabs])
-    if (sig === this.lastSig) return
+    // positions are left out: the decorations in place move with the text, so
+    // typing ahead of a tab paragraph changes nothing there is to dispatch
+    const sig = JSON.stringify(
+      paras.map((para, i) => measuredAll[i]?.map((t) => ({ ...t, pos: t.pos - para.pos })) ?? null),
+    )
+    const old = tabStopPluginKey.getState(view.state)
+    // the same result over decorations a replaced range took with it is not in place
+    const inPlace = (old?.find().length ?? 0) === paraRanges.length + tabs.length
+    if (sig === this.lastSig && inPlace) return
     if (this.frozen) return
     if (this.seenSigs.has(sig) || this.seenSigs.size >= MEASURE_SIGS_MAX) {
       // oscillation: keep the current decorations until an edit/resize/font
@@ -697,7 +829,6 @@ class TabLayoutView {
     this.seenSigs.add(sig)
     this.lastSig = sig
 
-    const old = tabStopPluginKey.getState(view.state)
     if (tabs.length === 0 && paraRanges.length === 0 && (!old || old === DecorationSet.empty))
       return
 
@@ -754,27 +885,36 @@ class TabLayoutView {
       const bodyRect = body.getBoundingClientRect()
       if (bodyRect.width === 0) continue
       const zoom = el.getBoundingClientRect().width / el.offsetWidth
-      const titleLast = lastLineRect(title)
-      if (!titleLast) continue
       const cs = getComputedStyle(body)
-      const bodyLeft = bodyRect.left + (parseFloat(cs.paddingLeft) || 0) * zoom
-      const bodyRight = bodyRect.right - (parseFloat(cs.paddingRight) || 0) * zoom
+      const rtl = cs.direction === 'rtl'
+      const titleLast = lastLineRect(title, rtl)
+      if (!titleLast) continue
       // the right tab stop is measured from the column edge (the wrapper's margin box)
       const stopPt = parseFloat(cs.getPropertyValue('--doc-toc-stop'))
       const wrap = el.parentElement
-      const stopX =
-        Number.isFinite(stopPt) && wrap
-          ? Math.min(
-              bodyRight,
-              wrap.getBoundingClientRect().left +
-                ((stopPt * 96) / 72 - (parseFloat(getComputedStyle(wrap).marginLeft) || 0)) * zoom,
-            )
-          : bodyRight
-      const pageW = page.getBoundingClientRect().width
-      // Word fills a gap narrower than one leader glyph with nothing but still
-      // keeps the number on the line; a tiny positive min keeps it measurable
-      const minGap = 1 * zoom
-      const free = tocLeaderGap(titleLast.right, bodyLeft, stopX, pageW, minGap)
+      const wrapRect = wrap?.getBoundingClientRect()
+      const wrapCs = wrap ? getComputedStyle(wrap) : null
+      const free = tocLineFreeGap({
+        rtl,
+        body: {
+          left: bodyRect.left,
+          right: bodyRect.right,
+          padLeft: (parseFloat(cs.paddingLeft) || 0) * zoom,
+          padRight: (parseFloat(cs.paddingRight) || 0) * zoom,
+        },
+        titleLast,
+        columnStart:
+          wrapRect && wrapCs
+            ? rtl
+              ? wrapRect.right + (parseFloat(wrapCs.marginRight) || 0) * zoom
+              : wrapRect.left - (parseFloat(wrapCs.marginLeft) || 0) * zoom
+            : null,
+        stop: Number.isFinite(stopPt) ? ((stopPt * 96) / 72) * zoom : null,
+        pageWidth: page.getBoundingClientRect().width,
+        // Word fills a gap narrower than one leader glyph with nothing but still
+        // keeps the number on the line; a tiny positive min keeps it measurable
+        minGap: 1 * zoom,
+      })
       // a unit sized to the exact free width overflows by sub-pixel rounding and
       // wraps anyway: give back one layout px (Word's number is flush right)
       const gapPx = free > 0 ? Math.max(0, free / zoom - TOC_GAP_SLACK_PX) : 0
@@ -1033,6 +1173,8 @@ class TabLayoutView {
   }
 }
 
+const IS_MAC = typeof navigator !== 'undefined' && /mac/i.test(navigator.platform)
+
 export const TabStopExtension = Extension.create({
   name: 'tabStops',
   addStorage() {
@@ -1059,9 +1201,17 @@ export const TabStopExtension = Extension.create({
       if (isInTable(this.editor.state)) return false
       return true
     }
+    // Word for Mac's ⌃Tab / ⌥Tab: a tab character where Tab itself moves on (a table cell, a list)
+    const tabCharacter = () => {
+      const { state, view } = this.editor
+      if (!this.editor.isEditable || !state.selection.$from.parent.isTextblock) return false
+      view.dispatch(state.tr.insertText('\t').scrollIntoView())
+      return true
+    }
     return {
       Tab: insertTab,
       'Shift-Tab': swallowShiftTab,
+      ...(IS_MAC ? { 'Ctrl-Tab': tabCharacter, 'Alt-Tab': tabCharacter } : {}),
     }
   },
   addProseMirrorPlugins() {
@@ -1072,6 +1222,7 @@ export const TabStopExtension = Extension.create({
         state: {
           init: () => DecorationSet.empty,
           apply(tr, old) {
+            noteFloatTransaction(tr)
             const meta = tr.getMeta(tabStopPluginKey) as Decoration[] | undefined
             if (meta) return DecorationSet.create(tr.doc, meta)
             return old.map(tr.mapping, tr.doc)
@@ -1130,6 +1281,9 @@ export const DropCapExtension = Extension.create({
                 Decoration.node(offset, offset + node.nodeSize, {
                   'data-drop-cap': raw,
                   class: ownSize ? 'has-drop-cap drop-cap-own-size' : 'has-drop-cap',
+                  style:
+                    `--drop-cap-lines: ${dropCapLinesOf(raw)}` +
+                    (dropCapGapOf(raw) ? `; --drop-cap-gap: ${dropCapGapOf(raw) / 20}pt` : ''),
                 }),
               )
             })
@@ -1166,6 +1320,66 @@ export const WsRunLineHeightExtension = Extension.create({
           if (!styled) return
           // inline-rules: allow — formatting-mark display of a whitespace run
           decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'doc-ws-run' }))
+        }),
+      ),
+    ]
+  },
+})
+
+// ---- run shading / highlight on the spaces that end a line ----
+
+const trailSpacePluginKey = new PluginKey<DecorationSet>('trailSpaceFill')
+
+const fillMarkOf = (node: ProseMirrorNode) =>
+  node.marks.find((m) => m.type.name === 'docTextStyle' && (m.attrs.shading || m.attrs.highlight))
+
+/** only spaces follow up to the paragraph end or the next break */
+function endsItsLine(parent: ProseMirrorNode, index: number): boolean {
+  for (let i = index + 1; i < parent.childCount; i++) {
+    const next = parent.child(i)
+    if (next.type.name === 'hardBreak') return true
+    if (!next.isText || !/^ +$/.test(next.text ?? '')) return false
+  }
+  return true
+}
+
+const isTrailSpace = (parent: ProseMirrorNode, index: number) =>
+  /^ +$/.test(parent.child(index).text ?? '') && endsItsLine(parent, index)
+
+/**
+ * Word paints no run shading or highlight on the spaces that end a line (a
+ * paragraph end or a line break; the text before them and a space between
+ * words stay filled). Covers a run that is nothing but those spaces. The
+ * stylesheet clears the run span holding the space, so the siblings that can
+ * share that span (same mark, e.g. across a marked break) repaint the fill.
+ */
+export const TrailingSpaceFillExtension = Extension.create({
+  name: 'trailSpaceFill',
+  addProseMirrorPlugins() {
+    return [
+      new Plugin(
+        textDecorationState(trailSpacePluginKey, (node, pos, decos, parent, index) => {
+          if (!parent || !node.text || !/^ +$/.test(node.text)) return
+          const fill = fillMarkOf(node)
+          if (!fill || !endsItsLine(parent, index)) return
+          // inline-rules: allow — fill suppression of a whitespace run
+          decos.push(Decoration.inline(pos, pos + node.nodeSize, { class: 'doc-trail-space' }))
+          const shares = (i: number) => parent.child(i).marks.some((m) => m.eq(fill))
+          let first = index
+          let at = pos
+          while (first > 0 && shares(first - 1)) at -= parent.child(--first).nodeSize
+          // the first line-end space of a span repaints all of it
+          for (let i = first; i < index; i++) if (isTrailSpace(parent, i)) return
+          const style = runFillDecls(fill.attrs).join(';')
+          for (let i = first; i < parent.childCount && shares(i); i++) {
+            const sibling = parent.child(i)
+            if (sibling.type.name !== 'hardBreak' && !isTrailSpace(parent, i))
+              decos.push(
+                // inline-rules: allow — the run's own fill, repainted beside a cleared space
+                Decoration.inline(at, at + sibling.nodeSize, { class: 'doc-run-fill', style }),
+              )
+            at += sibling.nodeSize
+          }
         }),
       ),
     ]

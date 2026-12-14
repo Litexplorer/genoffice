@@ -204,57 +204,6 @@ export function learnGapFlowTops(cuts: readonly PageCut[], widgetTops: readonly 
   return true
 }
 
-/**
- * Stamp the page turns' flow tops arithmetically (M4d): no box is read, so a
- * pass that has already committed its gaps pays no style+layout update of its
- * own. `stampGapFlowTops` (pagination-gaps) measures the same numbers from the
- * widgets' rects — 284 `getBoundingClientRect` calls on a 285-page document,
- * the first of which lays the whole flow out *inside* the pass (measured
- * 1.0–1.7 s, and it pays twice: the readers after the commit invalidate that
- * layout again).
- *
- * The DOM keeps the space Word drops at a page bottom: a `block` lead's widget
- * is the next sibling of the block the page ends with, so it starts one
- * margin-bottom below that block's text bottom (`spaceAfterPx`, which the
- * measure folds the DOM's inter-block margin into). A turn *inside* a block
- * (`line`/`row`/`cell` lead) sits on the line the page opens with — the
- * boundary itself — and a trailing blank page (`tail`) hangs after the
- * document's last block.
- *
- * Pages whose widget is a zero-height cut marker or an in-table gap of a
- * floating table keep the slice boundary their consumers already fall back to.
- */
-export function stampGapTopsFromCuts(cuts: PageCut[], blocks: readonly BlockBox[]): void {
-  cuts.forEach((cut, page) => {
-    const gap = cut.gap
-    if (!gap || page === 0 || gap.kind === 'cut' || gap.floatGap) return
-    gap.flowTopPx = cut.start + domTrailOf(cut.lead, blocks, cut.start)
-  })
-}
-
-/** the space the flow above a page turn keeps in the DOM where Word drops it */
-function domTrailOf(lead: PageLead, blocks: readonly BlockBox[], boundary: number): number {
-  // a turn inside the block the page opens with: the widget is on that line
-  if (lead.kind === 'line' || lead.kind === 'row' || lead.kind === 'cell') return 0
-  for (let i = lead.block >= 0 ? lead.block - 1 : blocks.length - 1; i >= 0; i--) {
-    const b = blocks[i]
-    // floats and anchors take no flow space, so a turn never follows their box
-    if (!b.el || b.floated || b.height <= 0) continue
-    if (b.top > boundary + 0.5) continue
-    return b.spaceAfterPx ?? 0
-  }
-  return 0
-}
-
-/** does the arithmetic stamp lack a fact (the caller then falls back to the rect
- *  scan)? A mixed-column turn is pulled up over the vacated stacked space with a
- *  negative margin, and an in-table gap of a split floating table moves the
- *  float instead of the flow: neither is the plain sibling margin the arithmetic
- *  models. */
-export function gapTopsNeedDom(cuts: readonly PageCut[]): boolean {
-  return cuts.some((c, i) => !!c.gap && i > 0 && (!!c.gap.floatGap || (c.gap.pullUpPx ?? 0) > 0.5))
-}
-
 /** the nearest page at or above `page` whose gap knows its header push (cut
  *  markers carry none, like the DOM markers before them) */
 export function topPushAt(cuts: readonly PageCut[], page: number): number | undefined {
@@ -302,35 +251,34 @@ export function pagePaperEdges(cuts: readonly PageCut[], firstMarginTop: number)
 }
 
 /**
- * Flow y of every page turn (zoom 1, measured from the first page's content
- * top): `tops[i]` is where the gap opening page `i` starts, `tops[0]` being the
- * first page's own content top.
- *
- * Pure arithmetic off the gap ledger — no element is read — so a caller that
- * only wants to know which pages sit around a scroll position (hf-window, M4c)
- * can ask without forcing the layout of the whole flow. A `flowTopPx` learned
- * by an earlier pass (stampGapFlowTops) carries the trailing space the previous
- * block keeps in the DOM and wins over the slice boundary.
+ * Index of the page drawn at a canvas Y (px at zoom 1 from the canvas top). Null between two
+ * sheets, and where a page turn has no gap of its own to tell the pages on either side apart.
  */
-export function pageTurnTops(cuts: readonly PageCut[]): number[] {
-  const out: number[] = []
-  cuts.forEach((cut, page) => {
-    const gap = cut.gap
-    if (!gap) {
-      // pages without a turn of their own (the first page, parity twins, dropped
-      // boundaries) start where the page above does: at most one page of slack
-      out.push(page === 0 ? 0 : out[page - 1])
-      return
+export function pageAtCanvasY(
+  cuts: readonly PageCut[],
+  firstMarginTop: number,
+  y: number,
+): number | null {
+  let from = 0
+  let to = cuts.length
+  for (const edge of pagePaperEdges(cuts, firstMarginTop)) {
+    // a turn drawn without a band (a row cut cell by cell, a float's own gap) has no Y of its
+    // own: the pages on either side of it stay undecided
+    if (edge.gap.kind === 'cut' || edge.gap.floatGap) continue
+    if (y >= edge.top) from = edge.page
+    else {
+      if (y >= edge.prevBottom) return null
+      to = edge.page
+      break
     }
-    out.push(
-      page === 0
-        ? 0
-        : gap.flowTopPx === undefined
-          ? cut.start + cut.gapOffsetPx - gap.heightPx
-          : gap.flowTopPx + cuts[page - 1].gapOffsetPx,
-    )
-  })
-  return out
+  }
+  let found: number | null = null
+  for (let i = from; i < to; i++) {
+    if (cuts[i].blank) continue
+    if (found !== null) return null
+    found = i
+  }
+  return found
 }
 
 /** The blocks that open a page behind a block-kind gap widget, with the page
@@ -403,6 +351,8 @@ export interface PageCutOptions {
   evenOddHf?: boolean
   titlePgOf?: (section: number) => boolean | undefined
   pageNumberFmtOf?: (section: number) => string | undefined
+  /** what leads the page number of a page whose section numbers its pages by chapter */
+  chapterPrefixOf?: (slice: PageSlice) => string | undefined
   floatSplits?: FloatSplitPatch[]
   /** the measured floating boxes; each cut lists the ones its page owns (`boxes`) */
   floats?: readonly FloatBox[]
@@ -451,6 +401,8 @@ export function headingPagesOf(
   blocks: readonly BlockBox[],
   cuts: readonly PageCut[],
   headings: ReadonlyArray<HTMLElement | null>,
+  /** `bottom`: the page each block ends on instead of the one it starts on */
+  edge: 'top' | 'bottom' = 'top',
 ): { pages: number[]; misses: number } {
   const byEl = new Map<HTMLElement, BlockBox>()
   const byIdx = new Map<string, BlockBox>()
@@ -470,7 +422,8 @@ export function headingPagesOf(
       misses++
       return cuts[0].pageNo
     }
-    const i = pageOfY(cuts as PageCut[], block.top)
+    const y = edge === 'bottom' ? block.top + Math.max(block.height - 1, 0) : block.top
+    const i = pageOfY(cuts as PageCut[], y)
     return cuts[Math.min(Math.max(i, 0), cuts.length - 1)].pageNo
   })
   return { pages, misses }
@@ -649,7 +602,9 @@ export function buildPageCuts(
       leadDropsSpaceBefore: leadDrops,
       ...(!leadDrops && leadKeepsPx !== undefined ? { leadMtPx: leadKeepsPx } : {}),
       pageNo,
-      display: formatPageNumber(pageNo, opts.pageNumberFmtOf?.(s.section)),
+      display:
+        (opts.chapterPrefixOf?.(s) ?? '') +
+        formatPageNumber(pageNo, opts.pageNumberFmtOf?.(s.section)),
       blank: s.end === s.start,
       floats: floats[i],
       anchored: anchored[i],
@@ -661,3 +616,64 @@ export function buildPageCuts(
   applyPageWindows(cuts, blocks, geoms)
   return cuts
 }
+
+export function stampGapTopsFromCuts(cuts: PageCut[], blocks: readonly BlockBox[]): void {
+  cuts.forEach((cut, page) => {
+    const gap = cut.gap
+    if (!gap || page === 0 || gap.kind === 'cut' || gap.floatGap) return
+    gap.flowTopPx = cut.start + domTrailOf(cut.lead, blocks, cut.start)
+  })
+}
+
+/** the space the flow above a page turn keeps in the DOM where Word drops it */
+function domTrailOf(lead: PageLead, blocks: readonly BlockBox[], boundary: number): number {
+  // a turn inside the block the page opens with: the widget is on that line
+  if (lead.kind === 'line' || lead.kind === 'row' || lead.kind === 'cell') return 0
+  for (let i = lead.block >= 0 ? lead.block - 1 : blocks.length - 1; i >= 0; i--) {
+    const b = blocks[i]
+    // floats and anchors take no flow space, so a turn never follows their box
+    if (!b.el || b.floated || b.height <= 0) continue
+    if (b.top > boundary + 0.5) continue
+    return b.spaceAfterPx ?? 0
+  }
+  return 0
+}
+
+/** does the arithmetic stamp lack a fact (the caller then falls back to the rect
+ *  scan)? A mixed-column turn is pulled up over the vacated stacked space with a
+ *  negative margin, and an in-table gap of a split floating table moves the
+ *  float instead of the flow: neither is the plain sibling margin the arithmetic
+ *  models. */
+
+export function gapTopsNeedDom(cuts: readonly PageCut[]): boolean {
+  return cuts.some((c, i) => !!c.gap && i > 0 && (!!c.gap.floatGap || (c.gap.pullUpPx ?? 0) > 0.5))
+}
+
+/** the nearest page at or above `page` whose gap knows its header push (cut
+ *  markers carry none, like the DOM markers before them) */
+
+export function pageTurnTops(cuts: readonly PageCut[]): number[] {
+  const out: number[] = []
+  cuts.forEach((cut, page) => {
+    const gap = cut.gap
+    if (!gap) {
+      // pages without a turn of their own (the first page, parity twins, dropped
+      // boundaries) start where the page above does: at most one page of slack
+      out.push(page === 0 ? 0 : out[page - 1])
+      return
+    }
+    out.push(
+      page === 0
+        ? 0
+        : gap.flowTopPx === undefined
+          ? cut.start + cut.gapOffsetPx - gap.heightPx
+          : gap.flowTopPx + cuts[page - 1].gapOffsetPx,
+    )
+  })
+  return out
+}
+
+/** The blocks that open a page behind a block-kind gap widget, with the page
+ *  index: the wrap-obstacle pass clears its rectangles in front of them (a
+ *  page turn inside a table or a paragraph has no top-level widget and resets
+ *  nothing, as before). */

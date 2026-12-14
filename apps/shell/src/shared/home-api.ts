@@ -23,6 +23,7 @@ import type {
   KbSearchHit,
 } from '@genoffice/agent-core'
 import type { AiPanelPrefs } from '@genoffice/ui/ai-panel-prefs'
+import type { MeasurementUnit, MeasurementUnitState } from '@genoffice/ui/measurement'
 
 export interface AttachmentAddResult {
   accepted: AttachmentInfo[]
@@ -302,6 +303,8 @@ export interface HomeApi {
   kbSearch(query: { q: string; limit?: number }): Promise<KbSearchHit[]>
   /** one page of a corpus file's parsed text (path must be in kbList) */
   kbRead(path: string, offset: number): Promise<KbReadPage>
+  /** let this view read a corpus file as an attachment (path must be in kbList) */
+  kbGrantMention(path: string): Promise<boolean>
   /** write the AI's markdown as a new .md / .docx in the save folder; resolves to its path */
   kbCreateDocument(request: {
     title: string
@@ -346,12 +349,15 @@ export interface HomeApi {
   newMarkdown(opts?: NewFileOpts): Promise<void>
   /** open a blank html editor tab */
   newHtml(opts?: NewFileOpts): Promise<void>
+  newWhiteboard(opts?: NewFileOpts): Promise<void>
   /** create a blank single-page PDF in the default save folder and open it */
   newPdf(opts?: NewFileOpts): Promise<void>
   /** drop entries from the recent list (does not touch the files) */
   removeRecent(paths: string[]): Promise<void>
   /** unstar files in bulk (Starred view selection bar); the recents list and the files are untouched */
   unstarPaths(paths: string[]): Promise<void>
+  /** star the documents directly in a folder (genoffice#3167); resolves to how many were newly starred */
+  starFolderFiles?(dir: string): Promise<number>
   /** reveal the file in Finder / Explorer */
   revealPath(path: string): Promise<void>
   /** rename the file on disk (same directory) and update the recent list */
@@ -429,6 +435,10 @@ export interface HomeApi {
   getDocumentTheme(): Promise<DocTheme>
   /** switch + persist the document page theme; broadcasts 'app:document-theme-changed' to all web contents */
   setDocumentTheme(theme: DocTheme): Promise<void>
+  /** app-wide measurement unit (rulers and length fields in every editor); explicit = picked, not the region default */
+  getMeasurementUnit(): Promise<MeasurementUnitState>
+  /** persist the unit (null = follow the UI language); broadcasts 'app:measurement-unit-changed' to all web contents */
+  setMeasurementUnit(unit: MeasurementUnit | null): Promise<MeasurementUnitState>
   /** AutoSave default applied by every editor window (persisted in userData/app-settings.json) */
   getAutoSaveDefault(): Promise<AutoSaveDefault>
   /** persist the AutoSave default; broadcasts 'app:auto-save-default-changed' to all web contents */
@@ -441,8 +451,16 @@ export interface HomeApi {
   getTabSleepEnabled(): Promise<boolean>
   setTabSleepEnabled(on: boolean): Promise<void>
   /** whether the documents open at the last close reopen at launch (default off) */
+  /** opening a document from Home adds its tab without switching to it (genoffice#2990) */
+  getStayOnHome?(): Promise<boolean>
+  setStayOnHome?(on: boolean): Promise<void>
   getRestoreLastSession(): Promise<boolean>
   setRestoreLastSession(on: boolean): Promise<void>
+  /** folders excluded from recents, search and session restore (genoffice#2844) */
+  getExcludedFolders(): Promise<string[]>
+  setExcludedFolders(paths: string[]): Promise<string[]>
+  /** a directory picker for the exclusion editor; no side effects */
+  pickExcludedFolder(): Promise<string | null>
   /** current local MCP server state (running/enabled/port/url) */
   getMcpStatus(): Promise<McpStatus>
   /** enable/disable the MCP server and/or change its port/background/logging; applies and persists, returns the new state */
@@ -677,6 +695,7 @@ export const HOME_CHANNELS = {
   statPaths: 'home:stat-paths',
   toggleStar: 'home:toggle-star',
   unstarPaths: 'home:unstar-paths',
+  starFolderFiles: 'home:star-folder-files',
   starredGroups: 'home:starred-groups',
   setStarredGroup: 'home:set-starred-group',
   openPath: 'home:open-path',
@@ -686,6 +705,7 @@ export const HOME_CHANNELS = {
   newSlide: 'home:new-slide',
   newMarkdown: 'home:new-markdown',
   newHtml: 'home:new-html',
+  newWhiteboard: 'home:new-whiteboard',
   newPdf: 'home:new-pdf',
   removeRecent: 'home:remove-recent',
   revealPath: 'home:reveal-path',
@@ -730,8 +750,13 @@ export const HOME_CHANNELS = {
   setCsvImportLimit: 'home:set-csv-import-limit',
   getTabSleepEnabled: 'home:get-tab-sleep-enabled',
   setTabSleepEnabled: 'home:set-tab-sleep-enabled',
+  getStayOnHome: 'home:get-stay-on-home',
+  setStayOnHome: 'home:set-stay-on-home',
   getRestoreLastSession: 'home:get-restore-last-session',
   setRestoreLastSession: 'home:set-restore-last-session',
+  getExcludedFolders: 'home:get-excluded-folders',
+  setExcludedFolders: 'home:set-excluded-folders',
+  pickExcludedFolder: 'home:pick-excluded-folder',
   getMcpStatus: 'home:get-mcp-status',
   setMcpSettings: 'home:set-mcp-settings',
   getMcpLogs: 'home:get-mcp-logs',

@@ -62,6 +62,20 @@ describe('single-quoted note attributes', () => {
   })
 })
 
+describe('bookmarks inside notes', () => {
+  it('names the bookmarks that open in a note, and none on a note without one', () => {
+    const xml =
+      XML_DECL +
+      '<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">' +
+      '<w:footnote w:id="2"><w:p><w:r><w:footnoteRef/></w:r><w:bookmarkStart w:id="4" w:name="Noted"/><w:r><w:t>first</w:t></w:r><w:bookmarkEnd w:id="4"/></w:p>' +
+      "<w:p><w:bookmarkStart w:name='A&amp;B' w:id='5'/><w:bookmarkEnd w:id='5'/></w:p></w:footnote>" +
+      '<w:footnote w:id="3"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>second</w:t></w:r></w:p></w:footnote>' +
+      '</w:footnotes>'
+    const notes = parseNotesXml(xml, 'footnote', standaloneNoteParagraphReader())
+    expect(notes.map((n) => n.bookmarks)).toEqual([['Noted', 'A&B'], undefined])
+  })
+})
+
 describe('self-closing note entries', () => {
   it('does not swallow the next entry when an empty note is written as <w:footnote w:id="1"/>', () => {
     const xml =
@@ -327,7 +341,7 @@ describe('index entries (XE)', () => {
     expect(doc.blocks[0].runs?.[0]?.instrField).toBe('PAGE')
   })
 
-  it('generateIndexFieldXml sorts, dedupes and wraps in one dirty INDEX field', () => {
+  it('generateIndexFieldXml sorts, dedupes and wraps in one INDEX field, dirty for want of pages', () => {
     const paras = generateIndexFieldXml(['术语B', '术语A', '术语A'])
     expect(paras).toHaveLength(2)
     expect(paras[0]).toContain('fldCharType="begin" w:dirty="true"')
@@ -339,11 +353,15 @@ describe('index entries (XE)', () => {
 })
 
 describe('captions', () => {
-  it('generateCaptionXml emits a dirty SEQ field with the static number', () => {
+  it('generateCaptionXml emits a SEQ field with its number as the result, unmarked', () => {
     const xml = generateCaptionXml('图', 3, '系统架构')
     expect(xml).toContain(' SEQ 图 \\* ARABIC ')
-    expect(xml).toContain('w:dirty="true"')
+    expect(xml).not.toContain('w:dirty')
     expect(xml).toContain('<w:t>3</w:t>')
+    // a number that is only a guess is left for Word to renumber
+    expect(generateCaptionXml('Figure', 3, '', { dirty: true })).toContain(
+      '<w:fldChar w:fldCharType="begin" w:dirty="true"/>',
+    )
     expect(xml).toContain('系统架构')
   })
 
@@ -572,5 +590,40 @@ describe('separator paragraph', () => {
       '<w:footnote w:id="1"><w:p><w:r><w:footnoteRef/></w:r><w:r><w:t>note</w:t></w:r></w:p></w:footnote>' +
       '</w:footnotes>'
     expect(parseNoteSeparator(xml, 'footnote', standaloneNoteParagraphReader())).toBeUndefined()
+  })
+})
+
+describe('a note whose number sits inside its text', () => {
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+  const ref = '<w:rPr><w:vertAlign w:val="superscript"/></w:rPr>'
+  const note = (pPr: string, body: string) =>
+    `<w:footnotes ${W}><w:footnote w:id="2"><w:p><w:pPr>${pPr}</w:pPr>${body}</w:p></w:footnote></w:footnotes>`
+  const bracketed =
+    `<w:r>${ref}<w:t>(</w:t></w:r><w:r>${ref}<w:footnoteRef/></w:r>` +
+    `<w:r>${ref}<w:t>)</w:t></w:r><w:r><w:t xml:space="preserve"> text</w:t></w:r>`
+
+  it('keeps the number between its brackets and the brackets superscript', () => {
+    const [parsed] = parseNotesXml(
+      note('<w:bidi/>', bracketed),
+      'footnote',
+      standaloneNoteParagraphReader(),
+    )
+    expect(parsed.bidi).toBe(true)
+    expect(parsed.richParas?.[0]).toEqual([
+      { text: '(', vertAlign: 'superscript' },
+      { text: '', refMark: true },
+      { text: ')', vertAlign: 'superscript' },
+      { text: ' text' },
+    ])
+  })
+
+  it('leaves a note that opens with its number as it was', () => {
+    const [parsed] = parseNotesXml(
+      note('', `<w:r>${ref}<w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> text</w:t></w:r>`),
+      'footnote',
+      standaloneNoteParagraphReader(),
+    )
+    expect(parsed.bidi).toBeUndefined()
+    expect(parsed.richParas?.[0]).toEqual([{ text: 'text' }])
   })
 })

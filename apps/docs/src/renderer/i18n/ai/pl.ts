@@ -9,6 +9,7 @@ export const pl = {
   aiStarterContinue: 'Kontynuuj pisanie od miejsca, w którym kończy się dokument',
   aiStarterFillTemplate: 'Znajdź i uzupełnij symbole zastępcze w dokumencie',
   aiGskLoginBtn: 'Zaloguj się do Genspark',
+  aiGskLoginOk: 'Zalogowano do Genspark',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'Otwórz asystenta AI',
   aiSummarizeBtn: 'Podsumowanie AI',
@@ -20,6 +21,12 @@ export const pl = {
   aiScopeSelectionTip:
     'Polecenia przepisania domyślnie dotyczą tylko zaznaczenia; kliknij, aby zobaczyć podgląd',
   aiScopeClearTitle: 'Usuń zakres zaznaczenia',
+  aiScopeOnly: 'Tylko zaznaczenie',
+  aiScopeOnlyOnTitle:
+    'Tylko zaznaczenie jest włączone: wysyłane jest tylko zaznaczenie, bez reszty dokumentu i wcześniejszych wiadomości, i tylko ono może zostać zmienione',
+  aiScopeOnlyOffTitle:
+    'Wyślij tylko zaznaczenie: bez reszty dokumentu i wcześniejszych wiadomości; zmiany pozostają w jego obrębie',
+  aiScopeOnlyQuote: 'Tylko zaznaczenie: {words} słów',
   aiAskBtn: 'Zapytaj AI',
   aiAskTitle: 'Poproś o zmianę zaznaczenia',
   aiAskEditTitle: 'Edytuj tę instrukcję w kolejce',
@@ -155,6 +162,8 @@ export const pl = {
     'Dotarło {blocks} bloków, zanim pisanie zostało przerwane. Zachować tę część czy odrzucić?',
   aiPartialAdopt: 'Zachowaj',
   aiPartialDiscard: 'Odrzuć',
+  aiSumProtectedBlocked: 'Nie zastosowano: dokument jest chroniony poza obszarami edytowalnymi',
+  aiSumScopeBlocked: 'Nie zastosowano: poza zaznaczeniem',
   aiSumInsertedBlocks: 'Wstawiono bloków: {count}',
   aiSumCreateDocument: 'Utwórz nowy dokument',
   aiSumCreatedDocument: 'Utworzono {name}',

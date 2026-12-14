@@ -501,8 +501,8 @@ test.describe.serial('docs Word interaction smoke', () => {
 
     await cell(1, 0).click()
     await showTab('Table Design')
-    const bordersMain = editor.locator('.table-split-main')
-    await expect(bordersMain).toHaveText('Borders')
+    await expect(editor.locator('.rb-big-split-caret', { hasText: 'Borders' })).toBeVisible()
+    const bordersMain = editor.getByRole('button', { name: 'Bottom Border', exact: true })
     await bordersMain.click()
     await expect(cell(rowCount - 1, 0)).toHaveCSS('border-bottom-style', 'solid')
     await expect(cell(rowCount - 1, cols - 1)).toHaveCSS('border-bottom-style', 'solid')
@@ -693,7 +693,7 @@ test.describe.serial('docs Word interaction smoke', () => {
 
   test('11 navigation pane: heading click moves the caret, search counts hits', async () => {
     await showTab('View')
-    await editor.locator('.rb-big', { hasText: /^Navigation Pane$/ }).click()
+    await editor.locator(':is(.rb-big, .rb-small)', { hasText: /^Navigation Pane$/ }).click()
     const pane = editor.locator('.nav-pane')
     await pane.waitFor()
     const rows = pane.locator('.nav-row')

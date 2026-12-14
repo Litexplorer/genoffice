@@ -103,7 +103,7 @@ export function revisionAuthorCss(
     if (idx === 0) return
     const a = cssString(author)
     rules.push(
-      `.doc-ins[data-ins-author=${a}]${insSel},.doc-del[data-del-author=${a}]${delSel},.has-rpr-change[data-rpr-author=${a}]{--docs-paper-rev-ink:var(--docs-paper-rev-ink-${idx})}`,
+      `.doc-ins[data-ins-author=${a}]${insSel},.doc-del[data-del-author=${a}]${delSel},.has-rpr-change[data-rpr-author=${a}],.doc-protected[data-ins-author=${a}],.doc-protected[data-del-author=${a}]{--docs-paper-rev-ink:var(--docs-paper-rev-ink-${idx})}`,
     )
   })
   for (const author of hiddenAuthors) {
@@ -111,12 +111,62 @@ export function revisionAuthorCss(
     rules.push(
       `.doc-ins[data-ins-author=${a}]{color:inherit;text-decoration:none;font-weight:inherit;font-style:inherit}`,
       `.doc-del[data-del-author=${a}]{display:none}`,
+      `.doc-protected[data-block-rev='del'][data-del-author=${a}]{display:none}`,
+      `.doc-protected[data-block-rev='ins'][data-ins-author=${a}] .doc-img-wrap::after{content:none}`,
       `.doc-del-marker[data-del-author=${a}]{display:none}`,
       `.has-rpr-change[data-rpr-author=${a}]{color:inherit;text-decoration:none;font-weight:inherit;font-style:inherit}`,
       `.has-move-from[data-rev-author=${a}]{display:none}`,
       `.has-move-to[data-rev-author=${a}]{background:none}`,
       `.has-ppr-change[data-ppr-change-author=${a}]{border-left:none;padding-left:0}`,
       `.has-ppr-change[data-ppr-change-author=${a}]::after{content:none}`,
+    )
+  }
+  return rules.join('\n')
+}
+
+/**
+ * Story-view authorship (issue #2654's "who wrote what"): two inks instead
+ * of the page view's one-per-author rainbow. The own user's suggestions take
+ * one colour, everyone else's suggestions take a single shared one (the
+ * author's name still rides the marks' title). Scoped under .view-story with
+ * higher specificity than the page view's per-author sheet, which keeps
+ * running underneath for the specific-people filter — hidden authors stay
+ * out of every rule here so that filter keeps its effect. Display-only:
+ * accept/reject stays in the review panes.
+ */
+export function storyAuthorshipCss(
+  ranges: Array<Pick<RevisionRange, 'author'>>,
+  ownAuthor: string,
+  hiddenAuthors: string[] = [],
+  movesByAuthor: { from: boolean; to: boolean } = { from: false, to: false },
+): string {
+  const authors = revisionAuthors(ranges)
+  if (authors.length === 0) return ''
+  const insSel = movesByAuthor.to ? '' : ':not(.doc-move-to)'
+  const delSel = movesByAuthor.from ? '' : ':not(.doc-move-from)'
+  const own =
+    ownAuthor && authors.includes(ownAuthor) && !hiddenAuthors.includes(ownAuthor)
+      ? cssString(ownAuthor)
+      : null
+  const notOf = (attr: string, name: string | null) => (name ? `:not([${attr}=${name}])` : '')
+  const notHidden = (attr: string) =>
+    hiddenAuthors.map((h) => `:not([${attr}=${cssString(h)}])`).join('')
+  const rules: string[] = []
+
+  if (own) {
+    rules.push(
+      `.view-story .doc-page .doc-ins[data-ins-author=${own}]${insSel},.view-story .doc-page .doc-del[data-del-author=${own}]${delSel},.view-story .doc-page .has-rpr-change[data-rpr-author=${own}]{--docs-paper-rev-ink:var(--story-suggest-own)}`,
+    )
+  }
+  const others: Array<[cls: string, attr: string, sel: string]> = [
+    ['doc-ins', 'data-ins-author', insSel],
+    ['doc-del', 'data-del-author', delSel],
+    ['has-rpr-change', 'data-rpr-author', ''],
+  ]
+  for (const [cls, attr, sel] of others) {
+    const nots = notOf(attr, own) + notHidden(attr)
+    rules.push(
+      `.view-story .doc-page .${cls}[${attr}]${nots}${sel}{--docs-paper-rev-ink:var(--story-suggest-others)}`,
     )
   }
   return rules.join('\n')
@@ -147,7 +197,9 @@ export function buildReviewEntries(
   return ranges.map((rev, index) => ({
     rev,
     index,
-    excerpt: rev.story ? rev.story.text.slice(0, EXCERPT_CHARS) : revisionExcerpt(doc, rev),
+    excerpt: rev.story
+      ? rev.story.text.slice(0, EXCERPT_CHARS)
+      : (rev.preview ?? revisionExcerpt(doc, rev)),
     inkIndex: authorInkIndex(authors, rev.author),
   }))
 }
@@ -180,6 +232,7 @@ const INSERT_KINDS = new Set<RevisionRange['kind']>([
   'rowIns',
   'cellIns',
   'blockIns',
+  'protectedIns',
 ])
 
 /** Word's Reviewing Pane summary lines; a move's two halves count once */

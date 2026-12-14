@@ -9,6 +9,7 @@ export const hi = {
   aiStarterContinue: 'दस्तावेज़ जहाँ रुका है वहाँ से आगे लिखें',
   aiStarterFillTemplate: 'दस्तावेज़ के प्लेसहोल्डर ढूँढ़कर भरें',
   aiGskLoginBtn: 'Genspark में साइन इन करें',
+  aiGskLoginOk: 'Genspark में साइन इन हो गए',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'AI सहायक खोलें',
   aiSummarizeBtn: 'AI सारांश',
@@ -20,6 +21,12 @@ export const hi = {
   aiScopeSelectionTip:
     'फिर से लिखने के निर्देश डिफ़ॉल्ट रूप से केवल चयन पर लागू होते हैं; पूर्वावलोकन के लिए क्लिक करें',
   aiScopeClearTitle: 'चयन दायरा हटाएँ',
+  aiScopeOnly: 'केवल चयन',
+  aiScopeOnlyOnTitle:
+    'केवल चयन चालू है: केवल चयन भेजा जाता है, बाकी दस्तावेज़ और पिछले संदेशों के बिना, और केवल उसे ही बदला जा सकता है',
+  aiScopeOnlyOffTitle:
+    'केवल चयन भेजें: बाकी दस्तावेज़ और पिछले संदेशों के बिना, और बदलाव उसी के भीतर रहते हैं',
+  aiScopeOnlyQuote: 'केवल चयन: {words} शब्द',
   aiAskBtn: 'AI से पूछें',
   aiAskTitle: 'चयन में बदलाव का अनुरोध करें',
   aiAskEditTitle: 'कतार में इस निर्देश को संपादित करें',
@@ -153,6 +160,8 @@ export const hi = {
   aiPartialBody: 'लिखना रुकने से पहले {blocks} ब्लॉक मिले। इस हिस्से को रखें या छोड़ दें?',
   aiPartialAdopt: 'रखें',
   aiPartialDiscard: 'छोड़ें',
+  aiSumProtectedBlocked: 'लागू नहीं हुआ: संपादन योग्य क्षेत्रों के बाहर दस्तावेज़ सुरक्षित है',
+  aiSumScopeBlocked: 'लागू नहीं हुआ: चयन के बाहर',
   aiSumInsertedBlocks: '{count} ब्लॉक सम्मिलित किए गए',
   aiSumCreateDocument: 'नया दस्तावेज़ बनाएँ',
   aiSumCreatedDocument: '{name} बनाया गया',

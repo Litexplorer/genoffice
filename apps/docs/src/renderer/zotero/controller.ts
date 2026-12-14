@@ -163,14 +163,16 @@ export class ZoteroDocumentController {
     state.doc.forEach((block, blockOffset, blockIndex) => {
       block.descendants((node, relativePos) => {
         if (!node.isText) return
+        // a CITATION field numbers its runs from the same series
+        const any = Number(node.marks.find((candidate) => candidate.type === type)?.attrs.fieldId)
+        if (Number.isSafeInteger(any) && any > 0) maxId = Math.max(maxId, any)
         const mark = node.marks.find(
           (candidate) =>
             candidate.type === type && ZOTERO_INSTR_RE.test(String(candidate.attrs.instr ?? '')),
         )
         if (!mark) return
         const id = Number(mark.attrs.fieldId)
-        if (Number.isSafeInteger(id) && id > 0) maxId = Math.max(maxId, id)
-        else {
+        if (!(Number.isSafeInteger(id) && id > 0)) {
           const from = blockOffset + 1 + relativePos
           lost.push({
             from,
@@ -388,6 +390,11 @@ export class ZoteroDocumentController {
         ? transaction.replaceWith(field.blockFrom, field.blockTo, Fragment.fromArray(nodes))
         : transaction.replace(field.from, field.to, new Slice(Fragment.fromArray(nodes), 1, 1))
     }
+    // A Refresh sets the text of every field, changed or not. Writing back what
+    // is already there would mark an untouched document edited and leave an
+    // undo step the user never made; unchanged parts of the tree compare by
+    // identity, so the check costs little.
+    if (transaction.doc.eq(this.editor.state.doc)) return
     this.editor.view.dispatch(transaction)
   }
 
@@ -413,6 +420,14 @@ export class ZoteroDocumentController {
   private setFieldCode(value: unknown, code: string): void {
     const field = this.requireField(value)
     const type = field.mark.type
+    const instr = zoteroInstructionFromCode(code)
+    // a Refresh hands back every code; one that did not change is not an edit
+    if (
+      field.segments.every(
+        (segment) => segment.mark.attrs.instr === instr && segment.mark.attrs.fieldId === field.id,
+      )
+    )
+      return
     let transaction = this.editor.state.tr
     for (const segment of field.segments) {
       transaction = transaction.removeMark(segment.from, segment.to, type).addMark(
@@ -420,7 +435,7 @@ export class ZoteroDocumentController {
         segment.to,
         type.create({
           ...segment.mark.attrs,
-          instr: zoteroInstructionFromCode(code),
+          instr,
           fieldId: field.id,
         }),
       )

@@ -91,7 +91,7 @@ export const TOOLS: ToolSpec[] = [
     command: 'info',
     readOnly: true,
     description:
-      'Metadata and a structure summary of a document (docx, xlsx, pptx, pdf, md, html, csv): page or slide count, sheets, block count, size. Runs locally.',
+      'Metadata and a structure summary of a document (docx, xlsx, pptx, pdf, md, html, csv, whiteboard): page or slide count, sheets, block count, size. Runs locally.',
     positionals: [{ key: 'file', description: 'path of the document' }],
     options: ['password'],
   },
@@ -241,7 +241,7 @@ export const TOOLS: ToolSpec[] = [
         kind: OPS_JSON,
         typed: 'docs-ops',
         description:
-          'JSON array of ops, every entry with "op"; target is { "blockIndexes": [n] } or { "nodeType": "docHeading"|"docParagraph"|"docListItem"|"image"|"table", "headingLevel"? }',
+          'JSON array of ops, every entry with "op"; target is { "blockIndexes": [n] } or { "nodeType": "docHeading"|"docParagraph"|"docListItem"|"image"|"table", "headingLevel"? }; findReplace also takes { "scope": "headers"|"footers"|"comments" } or a list of them with "document"',
         required: true,
       },
       'track',
@@ -380,6 +380,60 @@ export const TOOLS: ToolSpec[] = [
     ],
   },
   {
+    name: 'create_whiteboard',
+    command: 'create',
+    description:
+      'Create a new .whiteboard board, blank or built from ops (add, connect ...; guide whiteboard). Later ops can use the "id" an add op names. All ops must apply. Edits to an existing board go through whiteboard_apply.',
+    fixed: ['--type', 'whiteboard'],
+    options: [
+      {
+        key: 'ops',
+        kind: OPS_JSON,
+        typed: 'whiteboard-op-names',
+        description: 'JSON array of whiteboard ops, the same objects whiteboard_apply takes',
+      },
+      'title',
+      { key: 'out', description: 'output .whiteboard path (required)', required: true },
+      'force',
+    ],
+  },
+  {
+    name: 'whiteboard_read',
+    command: 'whiteboard',
+    verb: 'read',
+    readOnly: true,
+    description:
+      'Objects of a .whiteboard board: id, kind, x, y, width, height (board pixels, top-left corner), color, text preview (cut text is marked textTruncated; full returns all), lock state, and for a connector the ids it joins. The ids are stable whiteboard_apply targets.',
+    positionals: [{ key: 'file', description: 'path of the .whiteboard' }],
+    options: ['full', 'max-chars'],
+  },
+  {
+    name: 'whiteboard_apply',
+    command: 'whiteboard',
+    verb: 'apply',
+    description:
+      'Edit a .whiteboard board with a batch of ops (objects, connectors, look, arrangement; guide whiteboard lists them). ' +
+      READ_THEN_APPLY +
+      'Ops run in order; an add op may name its object with "id" for later ops. Connectors stay attached and follow moved objects. Atomic by default; the result lists the ids each op touched or created. ' +
+      GUI_OPEN,
+    positionals: [{ key: 'file', description: 'path of the .whiteboard' }],
+    options: [
+      {
+        key: 'ops',
+        kind: OPS_JSON,
+        typed: 'whiteboard-ops',
+        description: 'JSON array of ops; "id" is an object id or an array of ids',
+        required: true,
+      },
+      'dry-run',
+      'best-effort',
+      'stop-on-error',
+      'isolation',
+      'out',
+      'force',
+    ],
+  },
+  {
     name: 'slides_audit',
     command: 'slides',
     verb: 'audit',
@@ -410,7 +464,7 @@ export const TOOLS: ToolSpec[] = [
     verb: 'check',
     readOnly: true,
     description:
-      'Check a deck-flow file on disk: an outline.json (core hook and page plan) or one page spec, which is checked against outline.json and style.md beside it or one folder up. The deck_* tools call this for you; use it directly when the files were written by other means.',
+      'Check a deck-flow file on disk: an outline.json (core hook and page plan) or one page spec, which is checked against outline.json and style.json beside it or one folder up. The deck_* tools call this for you; use it directly when the files were written by other means.',
     positionals: [{ key: 'file', description: 'path of outline.json or a page .json' }],
     options: ['outline', 'page'],
   },
@@ -454,9 +508,9 @@ export const TOOLS: ToolSpec[] = [
     readOnly: true,
     plainText: true,
     description:
-      'The op reference an agent reads before writing ops: guide("docs"), guide("sheets") or guide("slides") list the groups; topic narrows to one group or one op. guide("slides", "design") is the staged deck workflow and guide("slides", "spec") the outline and page spec format (deck_start returns both). Also available as genoffice://guide/* resources.',
+      'The op reference an agent reads before writing ops: guide("docs"), guide("sheets"), guide("slides") or guide("whiteboard") list the groups; topic narrows to one group or one op. guide("slides", "design") is the staged deck workflow and guide("slides", "spec") the outline and page spec format (deck_start returns both). Also available as genoffice://guide/* resources.',
     positionals: [
-      { key: 'domain', description: 'slides | docs | sheets' },
+      { key: 'domain', description: 'slides | docs | sheets | whiteboard' },
       {
         key: 'topic',
         description: 'a group, an op name, or for slides: design | spec',
@@ -476,11 +530,10 @@ export const TOOLS: ToolSpec[] = [
     name: 'search',
     command: 'search',
     openWorld: true,
-    readOnly: true,
     description:
-      'Web search, or image search with images=true, through the provider configured in GenOffice (the query leaves the machine). Image results carry imageUrl, width and height for addPicture / insert_image.',
+      'Web search, or image search with images=true, through the provider configured in GenOffice (the query leaves the machine). Image results carry imageUrl, width and height for addPicture / insert_image; with out=<folder> every image result is also downloaded there and named in its `file`, so it can be looked at before it is put on a page.',
     positionals: [{ key: 'query', description: 'the search query' }],
-    options: ['images', 'max'],
+    options: ['images', 'out', 'max'],
   },
   {
     name: 'image',

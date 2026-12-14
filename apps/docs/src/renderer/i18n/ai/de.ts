@@ -9,6 +9,7 @@ export const de = {
   aiStarterContinue: 'Dort weiterschreiben, wo das Dokument aufhört',
   aiStarterFillTemplate: 'Platzhalter im Dokument finden und ausfüllen',
   aiGskLoginBtn: 'Bei Genspark anmelden',
+  aiGskLoginOk: 'Bei Genspark angemeldet',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'KI-Assistenten öffnen',
   aiSummarizeBtn: 'KI-Zusammenfassung',
@@ -21,6 +22,12 @@ export const de = {
   aiScopeSelectionTip:
     'Umschreib-Anweisungen wirken standardmäßig nur auf die Auswahl; zum Vorschauen klicken',
   aiScopeClearTitle: 'Auswahlbereich aufheben',
+  aiScopeOnly: 'Nur Auswahl',
+  aiScopeOnlyOnTitle:
+    'Nur Auswahl ist an: Nur die Auswahl wird gesendet, ohne den Rest des Dokuments und frühere Nachrichten, und nur sie kann geändert werden',
+  aiScopeOnlyOffTitle:
+    'Nur die Auswahl senden: ohne den Rest des Dokuments und frühere Nachrichten; Änderungen bleiben in der Auswahl',
+  aiScopeOnlyQuote: 'Nur Auswahl: {words} Wörter',
   aiAskBtn: 'KI fragen',
   aiAskTitle: 'Änderung an der Auswahl anfragen',
   aiAskEditTitle: 'Diese Anweisung bearbeiten',
@@ -158,6 +165,9 @@ export const de = {
     '{blocks} Blöcke sind angekommen, bevor das Schreiben abbrach. Diesen Teil behalten oder verwerfen?',
   aiPartialAdopt: 'Behalten',
   aiPartialDiscard: 'Verwerfen',
+  aiSumProtectedBlocked:
+    'Nicht angewendet: Das Dokument ist außerhalb der bearbeitbaren Bereiche geschützt',
+  aiSumScopeBlocked: 'Nicht angewendet: außerhalb der Auswahl',
   aiSumInsertedBlocks: '{count} Block/Blöcke eingefügt',
   aiSumCreateDocument: 'Neues Dokument erstellen',
   aiSumCreatedDocument: '{name} erstellt',

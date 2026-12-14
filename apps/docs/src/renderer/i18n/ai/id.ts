@@ -9,6 +9,7 @@ export const id = {
   aiStarterContinue: 'Lanjutkan menulis dari bagian akhir dokumen',
   aiStarterFillTemplate: 'Temukan dan isi placeholder di dokumen ini',
   aiGskLoginBtn: 'Masuk ke Genspark',
+  aiGskLoginOk: 'Berhasil masuk ke Genspark',
   aiPanelTitle: 'Genspark',
   aiOpenAssistant: 'Buka asisten AI',
   aiSummarizeBtn: 'Ringkasan AI',
@@ -20,6 +21,12 @@ export const id = {
   aiScopeSelectionTip:
     'Instruksi penulisan ulang secara default hanya berlaku pada teks terpilih; klik untuk pratinjau',
   aiScopeClearTitle: 'Hapus cakupan pilihan',
+  aiScopeOnly: 'Hanya pilihan',
+  aiScopeOnlyOnTitle:
+    'Hanya pilihan aktif: hanya pilihan yang dikirim, tanpa bagian lain dokumen atau pesan sebelumnya, dan hanya itu yang bisa diubah',
+  aiScopeOnlyOffTitle:
+    'Kirim hanya pilihan: tanpa bagian lain dokumen atau pesan sebelumnya, dan perubahan tetap di dalamnya',
+  aiScopeOnlyQuote: 'Hanya pilihan: {words} kata',
   aiAskBtn: 'Tanya AI',
   aiAskTitle: 'Minta perubahan pada teks terpilih',
   aiAskEditTitle: 'Edit instruksi antrean ini',
@@ -153,6 +160,8 @@ export const id = {
   aiPartialBody: '{blocks} blok diterima sebelum penulisan terhenti. Simpan bagian ini atau buang?',
   aiPartialAdopt: 'Simpan',
   aiPartialDiscard: 'Buang',
+  aiSumProtectedBlocked: 'Tidak diterapkan: dokumen terkunci di luar bagian yang boleh diedit',
+  aiSumScopeBlocked: 'Tidak diterapkan: di luar pilihan',
   aiSumInsertedBlocks: '{count} blok disisipkan',
   aiSumCreateDocument: 'Buat dokumen baru',
   aiSumCreatedDocument: '{name} dibuat',
