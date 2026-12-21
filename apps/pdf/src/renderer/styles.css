@@ -91,7 +91,6 @@
   --pdf-shadow-page: 0 1px 4px rgb(0 0 0 / 18%);
   --pdf-shadow-pin: 0 1px 4px rgb(0 0 0 / 30%);
   --pdf-shadow-drop: 0 6px 20px rgb(0 0 0 / 14%), 0 1px 3px rgb(0 0 0 / 8%);
-  --pdf-shadow-composer: 0 6px 30px rgb(0 0 0 / 8%);
 }
 
 [data-theme='dark'] {
@@ -1660,19 +1659,38 @@ button {
 }
 
 /* Print dialog: a boxed top band, the options down the left and a preview of
- * the printed sheets on the right */
+ * the printed sheets on the right. Sized against the mask (the app's visible
+ * area), not 100vh, so it never runs past the bottom of the window; it scrolls
+ * inside while the title and footer stick to the edges. */
+.pdf-print-mask {
+  padding: 12px;
+  overflow: hidden;
+}
+
 .pdf-print-modal {
-  width: min(880px, calc(100vw - 32px));
-  max-height: calc(100vh - 72px);
-  margin-top: 36px;
+  width: min(880px, 100%);
+  max-height: 100%;
+  margin-top: 0;
+  padding: 12px;
+  gap: 8px;
   overflow-y: auto;
+}
+
+.pdf-print-title {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  cursor: move;
+  user-select: none;
+  touch-action: none;
 }
 
 .pdf-print-section {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 10px 12px;
+  gap: 6px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--surface-subtle);
@@ -1680,7 +1698,7 @@ button {
 }
 
 .pdf-print-section-title {
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--text);
 }
@@ -1688,7 +1706,7 @@ button {
 .pdf-print-body {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(300px, 1fr);
-  gap: 12px;
+  gap: 10px;
   align-items: start;
 }
 
@@ -1702,7 +1720,7 @@ button {
 .pdf-print-fieldset {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 
@@ -1720,14 +1738,14 @@ button {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 14px;
+  gap: 6px 10px;
 }
 
 .pdf-print-field {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 13px;
+  gap: 8px;
+  font-size: 12px;
   color: var(--text);
 }
 
@@ -1835,8 +1853,8 @@ button {
 .pdf-print-inline {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
+  gap: 5px;
+  font-size: 12px;
   color: var(--text);
 }
 
@@ -1852,23 +1870,23 @@ button {
 .pdf-print-options {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .pdf-print-checks {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 16px;
+  gap: 6px 12px;
 }
 
 .pdf-print-number {
   flex: none;
-  width: 64px;
+  width: 60px;
 }
 
 .pdf-print-unit {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 11px;
 }
 
 /* Size / Poster / Multiple / Booklet: four equal buttons, the chosen one pressed */
@@ -1879,12 +1897,12 @@ button {
 }
 
 .pdf-print-mode {
-  height: 32px;
+  height: 28px;
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1902,12 +1920,12 @@ button {
   align-self: flex-start;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   padding: 0;
   border: none;
   background: none;
   color: var(--text);
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1930,13 +1948,13 @@ button {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  min-height: 430px;
+  gap: 8px;
+  min-height: 360px;
 }
 
 .pdf-print-preview-size,
 .pdf-print-preview-count {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text);
 }
 
@@ -1946,7 +1964,7 @@ button {
   justify-content: center;
   width: 300px;
   max-width: 100%;
-  height: 320px;
+  height: 280px;
 }
 
 .pdf-print-preview-sheet {
@@ -1972,8 +1990,41 @@ button {
 }
 
 .pdf-print-preview-none {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-secondary);
+}
+
+/* Print dialog reuses the shared modal chrome one step smaller */
+.pdf-print-modal .pdf-modal-title {
+  font-size: 12px;
+}
+
+.pdf-print-modal .pdf-modal-hint {
+  font-size: 11px;
+}
+
+.pdf-print-modal .pdf-modal-check {
+  gap: 5px;
+  font-size: 12px;
+}
+
+.pdf-print-modal .pdf-modal-input {
+  height: 26px;
+  font-size: 12px;
+}
+
+.pdf-print-modal .pdf-modal-btn {
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.pdf-print-modal .pdf-modal-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  gap: 6px;
+  background: var(--surface);
 }
 
 /* N-up option buttons fill the row instead of hugging the right edge */
@@ -4001,284 +4052,6 @@ button {
 
 /* ── AI tool rows (unified with docs/slides/sheets) ── */
 
-/* Collapsible tool-activity group.
-   Unlike docs/slides, this app renders the group BEFORE the reply text, so the
-   gap to the surrounding content comes from margin-bottom, not margin-top. */
-.ai-work-group {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  margin-bottom: 12px;
-}
-
-.ai-msg-assistant .ai-work-group:last-child,
-.ai-work-group:only-child {
-  margin-bottom: 0;
-}
-
-.ai-work-group-summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 0;
-  margin: 0;
-  background: none;
-  border: none;
-  cursor: pointer;
-  user-select: none;
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
-  transition: color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.ai-work-group-summary:hover {
-  color: var(--color-text-secondary);
-}
-
-.ai-work-group-summary:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--pdf-focus-ring);
-  border-radius: 4px;
-}
-
-.ai-work-group-summary.running {
-  color: var(--color-text-secondary);
-}
-
-.ai-work-group-summary.running .ai-work-group-label {
-  animation: ai-summary-pulse 1500ms linear infinite;
-}
-
-@keyframes ai-summary-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
-
-.ai-work-group-body {
-  align-self: stretch;
-  display: grid;
-  grid-template-rows: 0fr;
-  transition: grid-template-rows 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.ai-work-group-body.open {
-  grid-template-rows: 1fr;
-}
-
-.ai-work-group-body-inner {
-  overflow: hidden;
-  min-height: 0;
-  padding: 0 0 0 8px;
-  transition: padding 0.25s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.ai-work-group-body.open .ai-work-group-body-inner {
-  padding: 4px 0 8px 8px;
-}
-
-/* Step rows inside the group: 20px icon slot + 1px connector */
-.ai-step-row {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 8px 0;
-  color: var(--color-text-tertiary);
-  animation: ai-row-ease-in 320ms ease-out;
-}
-
-.ai-step-row:not(:last-child) {
-  padding-bottom: 16px;
-}
-
-.ai-step-row:not(:last-child)::after {
-  content: '';
-  position: absolute;
-  left: 9.5px;
-  top: 32px;
-  bottom: -4px;
-  width: 1px;
-  background: var(--color-border-default);
-}
-
-.ai-step-icon {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-tertiary);
-}
-
-.ai-step-icon.done {
-  color: var(--color-text-secondary);
-}
-
-.ai-step-icon.error {
-  color: var(--pdf-error);
-}
-
-.ai-step-icon.running svg {
-  animation: ai-hourglass-flip 1.8s ease-in-out infinite;
-}
-
-@keyframes ai-hourglass-flip {
-  0%,
-  12% {
-    transform: rotate(0);
-  }
-  44%,
-  56% {
-    transform: rotate(180deg);
-  }
-  88%,
-  100% {
-    transform: rotate(360deg);
-  }
-}
-
-.ai-step-content {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 1px;
-}
-
-.ai-step-title {
-  font-size: 14px;
-  line-height: 1.3;
-  color: var(--color-text-secondary);
-  text-align: left;
-  background: none;
-  border: none;
-  padding: 0;
-  margin: 0;
-  font-family: inherit;
-}
-
-.ai-step-title.clickable {
-  cursor: pointer;
-  transition: color 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.ai-step-title.clickable:hover {
-  color: var(--color-text-primary);
-}
-
-.ai-step-title.clickable:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 3px var(--pdf-focus-ring);
-  border-radius: 4px;
-}
-
-/* Step detail opens instantly, no animation */
-.ai-step-detail {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-top: 8px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ai-step-row,
-  .ai-step-icon.running svg,
-  .ai-work-group-summary.running .ai-work-group-label {
-    animation: none;
-  }
-}
-
-/* Running tool row: two grow/shrink brand dots */
-.ai-tool-chip-spinner {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  height: 12px;
-}
-
-.ai-tool-chip-spinner::before,
-.ai-tool-chip-spinner::after {
-  content: '';
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--color-brand-secondary);
-}
-
-.ai-tool-chip-spinner::before {
-  animation: ai-tool-dot-grow 2s infinite;
-}
-
-.ai-tool-chip-spinner::after {
-  animation: ai-tool-dot-shrink 2s infinite;
-}
-
-@keyframes ai-tool-dot-grow {
-  0%,
-  100% {
-    transform: scale(0.333);
-    opacity: 0.45;
-  }
-  50% {
-    transform: scale(1);
-    opacity: 1;
-  }
-}
-
-@keyframes ai-tool-dot-shrink {
-  0%,
-  100% {
-    transform: scale(1);
-    opacity: 1;
-  }
-  50% {
-    transform: scale(0.333);
-    opacity: 0.45;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ai-tool-chip-spinner::before,
-  .ai-tool-chip-spinner::after {
-    animation: none;
-    opacity: 0.65;
-  }
-}
-
-/* caret: text glyph right after the label, always visible, rotates open */
-.ai-tool-chip-caret {
-  margin-left: 4px;
-  opacity: 0.7;
-  display: inline-block;
-  transition: transform 0.15s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.ai-tool-chip-caret.open {
-  transform: rotate(90deg);
-}
-
-/* stream rows ease in */
-@keyframes ai-row-ease-in {
-  from {
-    opacity: 0;
-    transform: translateY(5px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
 /* expanded step detail: subtle gray card, no border */
 .ai-tool-output {
   background: var(--color-bg-subtle);
@@ -4484,15 +4257,16 @@ button {
   height: 26px;
   border: none;
   background: none;
-  border-radius: 6px;
-  color: var(--text-dim);
+  border-radius: var(--radius-8);
+  color: var(--color-text-secondary);
   padding: 0;
   cursor: pointer;
+  transition: all var(--transition-fast);
 }
 
 .ai-header-btn:hover {
-  background: var(--hover);
-  color: var(--text);
+  background: var(--color-bg-subtle);
+  color: var(--color-text-primary);
 }
 
 .ai-chat {
@@ -4513,16 +4287,6 @@ button {
     Roboto,
     'Helvetica Neue',
     sans-serif;
-}
-
-/* Boundary between the restored transcript and the live turn */
-.ai-history-sep {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 30px;
-  font-size: 14px;
-  color: var(--color-text-tertiary);
 }
 
 .ai-chat-empty {
@@ -4557,7 +4321,7 @@ button {
 
 .ai-quick-btn {
   padding: 8px 16px;
-  border-radius: 999px;
+  border-radius: var(--radius-30);
   border: 1px solid var(--color-border-default);
   background: var(--color-bg-page);
   font-size: 13px;
@@ -4608,9 +4372,11 @@ button {
   white-space: normal;
 }
 
+/* an error reply: the shared AI error red at the 13px the other editors use */
 .ai-msg-error {
   border-color: var(--pdf-error-border);
-  color: var(--pdf-error);
+  color: var(--ai-error);
+  font-size: 13px;
 }
 
 .ai-md p,
@@ -4859,23 +4625,6 @@ button {
   color: var(--color-text-primary);
 }
 
-.ai-scope-only-btn .ai-scope-only-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--color-border-strong);
-}
-
-.ai-scope-only-btn.on {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-dark);
-}
-
-.ai-scope-only-btn.on .ai-scope-only-dot {
-  background: currentColor;
-}
-
 .ai-scope-hint {
   display: inline-flex;
   align-items: center;
@@ -4886,14 +4635,6 @@ button {
   font-size: 11.5px;
   color: var(--accent-dark);
   font-weight: 500;
-}
-
-.ai-scope-hint::before {
-  content: '';
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .ai-scope-hint .ai-scope-label,
@@ -5059,114 +4800,6 @@ button {
   .ai-msg-streaming .ai-md > :last-child::after {
     animation: none;
   }
-}
-
-/* Composer floats over the chat scroll area — no top border (agent-shell §4.6) */
-.ai-composer {
-  border-top: none;
-  padding: 8px 12px 12px;
-  background: var(--color-bg-page);
-  font-family: var(--gs-font-sans);
-}
-
-/* composer card — 16px radius, default border, production float shadow */
-.ai-input-box {
-  border: 1px solid var(--color-border-default);
-  border-radius: var(--radius-16);
-  background: var(--color-bg-page);
-  box-shadow: var(--pdf-shadow-composer);
-  transition:
-    border-color var(--transition-fast),
-    box-shadow var(--transition-fast);
-}
-
-/* textarea: 16px / 24px fixed line-height (chat body size), auto-grow band
- * (resting height matches the other AI panels, 25% taller than default) */
-.ai-input-box textarea {
-  display: block;
-  width: 100%;
-  resize: none;
-  border: none;
-  background: none;
-  border-radius: var(--radius-16) var(--radius-16) 0 0;
-  /* vertical gaps live on margin, not padding: textarea padding scrolls away
-   * with the content, so clipped lines would sit flush against chips/footer */
-  padding: 0 14px;
-  margin: 12px 0 4px;
-  font-size: 14px;
-  font-family: inherit;
-  line-height: 24px;
-  outline: none;
-  color: var(--color-text-primary);
-  min-height: 48px;
-  max-height: 168px;
-  overflow-y: auto;
-}
-
-.ai-input-box textarea::placeholder {
-  color: var(--color-text-tertiary);
-}
-
-.ai-input-footer {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 8px 8px 10px;
-}
-
-.ai-input-hint {
-  font-size: var(--text-caption);
-  color: var(--color-text-tertiary);
-  user-select: none;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* icon-only enter key: transparent button chrome, visuals come from brand-supplied PNGs
- * (gray arrow = disabled, black arrow = enabled), 36×36, same as the other AI panels */
-.ai-send-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  padding: 0;
-  margin-left: auto;
-  flex-shrink: 0;
-  border: none;
-  border-radius: 35%;
-  background: transparent;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-}
-
-.ai-send-btn img {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-.ai-send-btn:hover:not(:disabled) {
-  filter: brightness(0.92);
-}
-
-.ai-send-btn:active:not(:disabled) {
-  filter: brightness(0.88);
-  transform: scale(0.98);
-}
-
-.ai-send-btn:disabled {
-  cursor: default;
-}
-
-/* Stop button while generating: brand-supplied art (white square on black), transparent button chrome */
-.ai-send-btn.ai-stop-btn {
-  background: transparent;
-}
-
-.ai-send-btn.ai-stop-btn:hover {
-  filter: brightness(0.92);
 }
 
 /* ── pdfjs text layer (select/copy); structure requirements per pdfjs TextLayer ── */
@@ -6144,4 +5777,16 @@ button {
   min-width: 1px;
   margin-right: -0.5px;
   margin-left: -0.5px;
+}
+
+/* ---- AI pane edges, as on the Docs and Sheets chrome ----
+ * The pane is a white reading surface; its outer edge and the rule under
+ * its header are the chrome's hairline. */
+.copilot {
+  border-left-color: var(--toolbar-hairline);
+  border-right-color: var(--toolbar-hairline);
+}
+
+.copilot .ai-panel-header {
+  border-bottom-color: var(--toolbar-hairline);
 }

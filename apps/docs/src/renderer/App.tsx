@@ -86,6 +86,7 @@ import { layoutSection } from './mail-merge/layout'
 import { formatFieldNumber, formatFieldText } from './editor/field-switches'
 import { markdownPasteHtml } from './editor/markdown-paste'
 import { pasteTextSlice, singleCellPasteText } from './editor/paste-text'
+import { pastedRunPictureAttrs } from './editor/run-picture-clipboard'
 import {
   imageFilesFromDataTransfer,
   insertImageFilesAtCoords,
@@ -412,6 +413,7 @@ import {
   clampCellBoxTops,
   clampCellImageTops,
   pinCellBoxesToPage,
+  pinMarginStripPictures,
   pinPageRelXPictures,
   pinParagraphRelVPictures,
   pageBorderStyleOf,
@@ -756,7 +758,11 @@ import {
 import { CropDialog, CutoutDialog } from './components/PictureDialogs'
 import { setGroupFileBlocks } from './editor/object-group'
 import { pastedMathBookmarks, setMathClipboardDocument } from './editor/math-clipboard'
-import { replaceSelectedPictureBytes, selectSubEditorPicture } from './editor/picture-bytes'
+import {
+  replaceSelectedPictureBytes,
+  selectSubEditorPicture,
+  type PictureEditSource,
+} from './editor/picture-bytes'
 import {
   AdjustListIndentsDialog,
   DefineBulletDialog,
@@ -849,6 +855,7 @@ import { focusedEditor } from './editor/caret-keys'
 import { PasswordDialog } from './components/PasswordDialog'
 import { ProtectDialog, type ProtectDialogResult } from './components/ProtectDialog'
 import { t, useI18n, type StringKey } from './i18n/locale'
+import { stripResizeChrome } from './editor/table-resize-cursor'
 import {
   getActiveSubEditor,
   setActiveSubEditor,
@@ -2198,7 +2205,7 @@ export function App() {
   )
   const [pictureDialog, setPictureDialog] = useState<{
     kind: PictureDialogKind
-    dataUrl: string
+    source: PictureEditSource
   } | null>(null)
   const [eqEditTarget, setEqEditTarget] = useState<MathEditTarget | null>(null)
   const [ctxMenu, setCtxMenu] = useState<ContextMenuState | null>(null)
@@ -2396,6 +2403,7 @@ export function App() {
         // image instead of pasting nothing (our parse rules are data:-only).
         let htmlImgSrcs: string[] = []
         let htmlHasText = false
+        let ownRunPicture = false
         if (html) {
           try {
             const imgDom = new window.DOMParser().parseFromString(html, 'text/html')
@@ -2403,6 +2411,9 @@ export function App() {
               .map((img) => img.getAttribute('src') ?? '')
               .filter(Boolean)
             htmlHasText = (imgDom.body.textContent ?? '').trim().length > 0
+            ownRunPicture = [...imgDom.querySelectorAll('img[data-image-meta]')].some(
+              (img) => pastedRunPictureAttrs(img as HTMLElement) !== false,
+            )
           } catch {
             /* unparseable html: treat as not-an-image copy */
           }
@@ -2465,7 +2476,8 @@ export function App() {
         const text = data.getData('text/plain')
         // image-only copies keep the bitmap even when text/plain carries the
         // source URL (browser "Copy image" does that) — Word pastes the picture
-        if (imageFile && (!text.trim() || imageOnlyHtml)) {
+        // a copied picture of a line of text also rides as a bitmap: its markup pastes it back in the line
+        if (imageFile && !ownRunPicture && (!text.trim() || imageOnlyHtml)) {
           const reader = new FileReader()
           reader.onload = () => {
             const ed = editorRef.current
@@ -7107,6 +7119,7 @@ export function App() {
                     for (const row of srcRows) {
                       if (acc >= slice.repeatHeader.height - 1.5) break
                       const clone = row.cloneNode(true) as HTMLElement
+                      stripResizeChrome(clone)
                       clone.classList.add('page-gap-inline', 'page-repeat-header')
                       clone.setAttribute('contenteditable', 'false')
                       els.push(clone)
@@ -7640,6 +7653,7 @@ export function App() {
         clampCellImageTops(pm, factor)
         pinCellBoxesToPage(pm, factor, cuts)
         pinPageRelXPictures(pm, factor, cuts)
+        pinMarginStripPictures(pm, factor, cuts)
         pinParagraphRelVPictures(
           pm,
           planOf,
@@ -9394,7 +9408,7 @@ export function App() {
       if (found) setEqLayoutDialog({ editor: target, kind, target: found })
       else setStatus(t(kind === 'enclose' ? 'ribbonEcSelect' : 'ribbonCcSelect'))
     },
-    openPictureDialog: (kind, dataUrl) => setPictureDialog({ kind, dataUrl }),
+    openPictureDialog: (kind, source) => setPictureDialog({ kind, source }),
     pickImage: () => window.desktop.pickImage(),
     openFind: (tab) => {
       setShowFind(true)
@@ -13108,10 +13122,12 @@ export function App() {
       {pictureDialog &&
         editor &&
         createElement(pictureDialog.kind === 'crop' ? CropDialog : CutoutDialog, {
-          dataUrl: pictureDialog.dataUrl,
+          dataUrl: pictureDialog.source.dataUrl,
+          shown: pictureDialog.source.shown,
           onApply: (png: string) => {
             setPictureDialog(null)
-            void replaceSelectedPictureBytes(editor, png)
+            const target = pictureDialog.source.editor
+            if (!target.isDestroyed) void replaceSelectedPictureBytes(target, png)
           },
           onCancel: () => setPictureDialog(null),
         })}
